@@ -2,7 +2,21 @@
 {% block content %}{% set held = accounts|selectattr('status','equalto','suspended')|list %}{% set low = books|selectattr('stock','le',5)|list %}
 <div class="wrap page admin"><div class="admin__head"><div><h1>Staff dashboard</h1><p class="lede">{{ books|length }} books listed, {{ low|length }} low on stock, {{ held|length }} suspended account{{ '' if held|length==1 else 's' }}.</p></div><button class="btn btn--buy" type="button" data-open="add-book">Add a book</button></div>
 <div class="tabs" role="tablist" aria-label="Dashboard sections" data-tabs><button role="tab" type="button" id="t-inv" aria-controls="p-inv" aria-selected="true">Inventory</button><button role="tab" type="button" id="t-acc" aria-controls="p-acc" aria-selected="false" tabindex="-1">Accounts{% if held %} ({{ held|length }}){% endif %}</button><button role="tab" type="button" id="t-mod" aria-controls="p-mod" aria-selected="false" tabindex="-1">Blocked words</button><button role="tab" type="button" id="t-log" aria-controls="p-log" aria-selected="false" tabindex="-1">Activity log</button></div>
-<section class="panel" id="p-inv" role="tabpanel" aria-labelledby="t-inv"><div class="scroll"><table class="inv"><thead><tr><th>Book</th><th>Category</th><th>Rating</th><th>Sold</th><th>Price in cents</th><th>Stock</th><th><span class="sr">Save</span></th></tr></thead><tbody>
+<section class="panel" id="p-inv" role="tabpanel" aria-labelledby="t-inv">
+{% for flag, label in [('no-order', 'No-order list'), ('to-order', 'To-order list')] %}
+<details>
+  {% set flagged = books|selectattr('order_flag', 'equalto', flag)|list %}
+  <summary>{{ label }} ({{ flagged|length }})</summary>
+  {% if flagged %}
+  <ul>
+    {% for book in flagged %}
+    <li><a href="{{ url_for('book_details', book_id=book.id) }}">{{ book.title }}</a></li>
+    {% endfor %}
+  </ul>
+  {% else %}<p>No books on this list.</p>{% endif %}
+</details>
+{% endfor %}
+<div class="scroll"><table class="inv"><thead><tr><th>Book</th><th>Category</th><th>Rating</th><th>Sold</th><th>Price in cents</th><th>Stock</th><th><span class="sr">Save</span></th></tr></thead><tbody>
 {% for b in books %}<tr><td><a class="inv__b" href="{{ url_for('book_details',book_id=b.id) }}">{{ ui.cover(b) }}<span><strong>{{ b.title }}</strong><span class="muted">{{ b.author }}</span></span></a></td><td>{{ b.genre }}</td><td class="inv__r">{{ ui.stars(b.rating) }}</td><td>{{ b.sold }}</td>
 <td><input form="e-{{ b.id }}" type="number" min="0" name="price_cents" value="{{ b.price_cents }}" aria-label="Price of {{ b.title }} in cents"></td><td><input form="e-{{ b.id }}" type="number" min="0" name="stock" value="{{ b.stock }}" aria-label="Stock of {{ b.title }}" {% if b.stock<=5 %}class="is-low"{% endif %}></td>
 <td><form id="e-{{ b.id }}" method="post" data-dirty><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="edit_book"><input type="hidden" name="book_id" value="{{ b.id }}"><button class="btn btn--line" aria-label="Save {{ b.title }}">Save</button></form></td></tr>{% endfor %}</tbody></table></div></section>

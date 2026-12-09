@@ -71,5 +71,5 @@ class Repository:
                 if line['book_id'] not in books:
                     raise ValueError('Orphaned order line')
         for r in db['reviews']:
-            if r['account_id'] not in accounts or r['book_id'] not in books:
+            if r['book_id'] not in books or (r['account_id'] is not None and r['account_id'] not in accounts):
                 raise ValueError('Orphaned review')
