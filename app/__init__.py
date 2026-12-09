@@ -5,7 +5,7 @@ from flask import Flask, abort, flash, g, jsonify, redirect, render_template, re
 from .config import Config
 from .repository import Repository
 from .seed import seed
-from .services import (BusinessError,admin_action,catalog,purchase,recommendations,submit_review)
+from .services import (BusinessError,admin_action,catalog,purchase,recommendations,submit_review,valid_stars)
 from .ai import answer
 from .biometrics import recognize,BiometricUnavailable
 
@@ -65,8 +65,10 @@ def create_app(test_config=None):
     def book_details(book_id):
         book=next((b for b in g.db['books'] if b['id']==book_id),None)
         if not book:abort(404)
-        reviews=[r for r in g.db['reviews'] if r['book_id']==book_id and not r['blocked']]
-        return render_template('book.html',book=book,reviews=reviews)
+        submissions = [r for r in g.db['reviews'] if r['book_id'] == book_id]
+        reviews = [r for r in submissions if not r['blocked']]
+        rated = [r for r in submissions if valid_stars(r.get('stars'))]
+        return render_template('book.html', book=book, reviews=reviews, rated=rated)
 
     @app.route('/login',methods=['GET','POST'])
     def login():
@@ -139,12 +141,26 @@ def create_app(test_config=None):
         return render_template('account.html',orders=orders)
 
     @app.post('/book/<book_id>/review')
-    @required('RC','VC')
     def review(book_id):
-        result=submit_review(repo,g.user['id'],book_id,request.form.get('stars'),request.form.get('comment'))
-        message='Review blocked.' if result['review']['blocked'] else 'Review submitted.'
-        if result['review']['taboo_count']:message+=' Moderation policy applied.'
-        flash(message,'success');return redirect(url_for('book_details',book_id=book_id))
+        if g.user and g.user['status'] != 'active':
+            abort(403)
+        account_id = g.user['id'] if g.user else None
+        result = submit_review(repo, account_id, book_id, request.form.get('stars'), request.form.get('comment'))
+        entry = result['review']
+        if entry['blocked']:
+            flash('Your comment was blocked. You received one moderation warning.', 'error')
+            if entry['stars'] is not None:
+                flash('Your rating was recorded.', 'success')
+        elif entry['taboo_count']:
+            flash('Review submitted with taboo words censored.', 'success')
+        else:
+            flash('Review submitted.', 'success')
+
+        if result['status'] == 'suspended':
+            flash('Your account was suspended. Store staff can reinstate it.', 'error')
+        if result['demoted']:
+            flash('Your VIP status was removed. Your account is now a registered customer account.', 'error')
+        return redirect(url_for('book_details', book_id=book_id))
 
     @app.route('/assistant',methods=['GET','POST'])
     def assistant():

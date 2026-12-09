@@ -1,14 +1,23 @@
-from datetime import datetime, timezone
+from collections import Counter
+from .services import weighted_rating
 
 def seed(repo):
     def apply(db):
         if db['accounts'] or db['books']:
+            if not db.get('review_warning_counts_migrated'):
+                warnings = Counter(review['account_id'] for review in db['reviews'] if review['blocked'])
+                for account in db['accounts']:
+                    account['offense_count'] = warnings[account['id']]
+                db['review_warning_counts_migrated'] = True
+            for book in db['books']:
+                book['rating'], book['order_flag'] = weighted_rating(db, book['id'])
             return
         db['accounts'] = [
             {'id':'rc1','name':'Alex Customer','role':'RC','status':'active','balance_cents':25000,'offense_count':0},
             {'id':'vip1','name':'Taylor VIP','role':'VC','status':'active','balance_cents':40000,'offense_count':0},
             {'id':'su1','name':'Jordan Staff','role':'SU','status':'active','balance_cents':0,'offense_count':0},
         ]
+        db['review_warning_counts_migrated'] = True
         titles = [
             ('Pride and Prejudice','Jane Austen','Classic',1599,8,'A novel of manners and relationships.'),
             ('Frankenstein','Mary Shelley','Science Fiction',1399,12,'A foundational science fiction story.'),

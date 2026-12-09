@@ -58,6 +58,9 @@ def purchase(repo, account_id, cart):
         order = {'id':uid(),'account_id':account_id,'lines':lines,'subtotal_cents':subtotal,
                  'total_cents':total,'fine_cents':fine,'created_at':now(),'status':'completed'}
         db['orders'].append(order)
+        for line in lines:
+            book = lookup[line['book_id']]
+            book['rating'], book['order_flag'] = weighted_rating(db, book['id'])
         orders = [o for o in db['orders'] if o['account_id']==account_id and o['status']=='completed']
         if acc['role']=='RC' and (len(orders)>3 or sum(o['total_cents'] for o in orders)>20000):
             acc['role']='VC'
@@ -65,53 +68,72 @@ def purchase(repo, account_id, cart):
         return order
     return repo.commit(txn)
 
+def valid_stars(stars):
+    return type(stars) is int and 1 <= stars <= 5
+
+
 def weighted_rating(db, book_id):
-    reviews = [r for r in db['reviews'] if r['book_id']==book_id and r.get('stars') is not None]
+    reviews = [r for r in db['reviews'] if r['book_id']==book_id and valid_stars(r.get('stars'))]
     if not reviews:
         return 0, 'normal'
     orders = {(o['account_id'],line['book_id']) for o in db['orders'] if o['status']=='completed' for line in o['lines']}
     weights = [2 if (r['account_id'],book_id) in orders else 1 for r in reviews]
     avg=sum(r['stars']*w for r,w in zip(reviews, weights))/sum(weights)
-    return round(avg,2), 'no-order' if avg<2 else 'to-order' if avg>4 else 'normal'
+    flag = 'normal'
+    if len(reviews) > 3:
+        if avg < 2:
+            flag = 'no-order'
+        elif avg > 4:
+            flag = 'to-order'
+    return round(avg, 2), flag
 
 def submit_review(repo, account_id, book_id, stars, comment):
     if stars in ('',None):
         stars=None
     else:
-        try: stars=int(stars)
-        except (ValueError,TypeError): raise BusinessError('Stars must be 1–5.')
-        if not 1<=stars<=5: raise BusinessError('Stars must be 1–5.')
+        if isinstance(stars, str):
+            try:
+                stars = int(stars)
+            except ValueError:
+                raise BusinessError('Stars must be 1–5.')
+        if not valid_stars(stars):
+            raise BusinessError('Stars must be 1–5.')
     comment = str(comment or '').strip()
     if len(comment)>1500:
         raise BusinessError('Comment is too long.')
     if stars is None and not comment:
         raise BusinessError('Provide stars or a comment.')
     def txn(db):
-        acc = require_account(db, account_id)
+        acc = require_account(db, account_id, ('RC', 'VC', 'SU')) if account_id is not None else None
         book = next((b for b in db['books'] if b['id']==book_id),None)
         if not book:
             raise BusinessError('Book not found.')
-        matches=0
-        for word in sorted(db['taboo_words'],key=len,reverse=True):
-            if not word.strip(): continue
-            pattern=re.compile(r'(?<!\w)'+re.escape(word)+r'(?!\w)',re.IGNORECASE)
-            occurrences=len(pattern.findall(comment))
-            matches += occurrences
-        censored=comment
-        for word in sorted(db['taboo_words'],key=len,reverse=True):
-            if word.strip():
-                censored=re.sub(r'(?<!\w)'+re.escape(word)+r'(?!\w)', lambda m:'*'*len(m.group()),censored,flags=re.IGNORECASE)
-        if matches:
+        taboo_words = sorted((word for word in db['taboo_words'] if word.strip()), key=len, reverse=True)
+        censored, matches = comment, 0
+        if taboo_words:
+            alternatives = '|'.join(re.escape(word) for word in taboo_words)
+            pattern = re.compile(r'(?<!\w)(?:' + alternatives + r')(?!\w)', re.IGNORECASE)
+            censored, matches = pattern.subn(lambda match: '*' * len(match.group()), comment)
+        blocked = matches > 3
+        demoted = False
+        if blocked and acc is not None:
             acc['offense_count'] += 1
-            n=acc['offense_count']
-            if n>=2: acc['status']='suspended'
-            if n>=3 and acc['role']=='VC':acc['role']='RC'
-        blocked=matches>3
+            if acc['offense_count'] > 2:
+                if acc['role'] == 'RC':
+                    acc['status'] = 'suspended'
+                elif acc['role'] == 'VC':
+                    acc['role'] = 'RC'
+                    demoted = True
         entry={'id':uid(),'account_id':account_id,'book_id':book_id,'stars':stars,
                'comment':'' if blocked else censored, 'blocked':blocked,'taboo_count':matches,'created_at':now()}
         db['reviews'].append(entry)
         book['rating'],book['order_flag']=weighted_rating(db,book_id)
-        return {'review':entry,'offense_count':acc['offense_count'],'status':acc['status']}
+        return {
+            'review': entry,
+            'offense_count': acc['offense_count'] if acc is not None else None,
+            'status': acc['status'] if acc is not None else None,
+            'demoted': demoted,
+        }
     return repo.commit(txn)
 
 def recommendations(db, account_id=None):

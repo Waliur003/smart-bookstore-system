@@ -1,6 +1,9 @@
 import pytest
-from app.services import purchase,submit_review,discount,BusinessError,recommendations,admin_action
+from app import create_app
+from app.services import purchase,submit_review,discount,BusinessError,recommendations,admin_action,weighted_rating
 from .conftest import login,csrf
+
+BLOCKED_COMMENT = 'badword badword badword badword'
 
 def test_catalog_and_permissions(client):
     assert b'Frankenstein' in client.get('/').data
@@ -34,14 +37,258 @@ def test_vip_threshold_is_strict(app):
     purchase(repo,'rc1',{'b3':1})
     assert repo.read('accounts')[0]['role']=='VC'
 
-def test_rating_moderation(app):
+@pytest.mark.parametrize(('ratings', 'expected'), [
+    ([], (0, 'normal')),
+    ([1], (1, 'normal')),
+    ([5], (5, 'normal')),
+    ([1, 1, 1], (1, 'normal')),
+    ([5, 5, 5], (5, 'normal')),
+    ([1, 1, 1, 1], (1, 'no-order')),
+    ([5, 5, 5, 5], (5, 'to-order')),
+    ([2, 2, 2, 2], (2, 'normal')),
+    ([4, 4, 4, 4], (4, 'normal')),
+])
+def test_rating_thresholds(app, ratings, expected):
     repo=app.extensions['sbs_repo']
-    r=submit_review(repo,'rc1','b1',5,'badword hello')
-    assert r['review']['comment']=='******* hello'
-    assert r['offense_count']==1
-    r=submit_review(repo,'rc1','b1',4,'badword badword badword badword')
-    assert r['review']['blocked'] is True
-    assert repo.read('accounts')[0]['status']=='suspended'
+    submit_review(repo, 'vip1', 'b1', None, 'Comment only')
+    for stars in ratings:
+        submit_review(repo, 'rc1', 'b1', stars, '')
+    book = repo.read('books')[0]
+    assert (book['rating'], book['order_flag']) == expected
+
+
+def test_purchaser_weight_and_recalculation(app):
+    repo = app.extensions['sbs_repo']
+    purchase(repo, 'rc1', {'b2': 1})
+    submit_review(repo, 'rc1', 'b1', 5, '')
+    submit_review(repo, 'vip1', 'b1', 1, '')
+    assert repo.read('books')[0]['rating'] == 3
+
+    purchase(repo, 'rc1', {'b1': 1})
+    assert repo.read('books')[0]['rating'] == 3.67
+    assert repo.read('books')[0]['order_flag'] == 'normal'
+
+
+def test_order_flag_uses_weighted_average(app):
+    repo = app.extensions['sbs_repo']
+    purchase(repo, 'rc1', {'b1': 1})
+    submit_review(repo, 'rc1', 'b1', 5, '')
+    for stars in (3, 4, 4):
+        submit_review(repo, 'vip1', 'b1', stars, '')
+    assert weighted_rating(repo.read(), 'b1') == (4.2, 'to-order')
+
+
+def test_staff_order_lists_and_no_order_enforcement(client, app):
+    repo = app.extensions['sbs_repo']
+    for _ in range(4):
+        submit_review(repo, 'rc1', 'b1', 1, '')
+        submit_review(repo, 'vip1', 'b2', 5, '')
+
+    login(client, 'su1')
+    inventory = client.get('/admin').data.split(b'<section class="panel" id="p-inv"', 1)[1]
+    lists = inventory.split(b'</details>')
+    assert b'No-order list (1)' in lists[0]
+    assert b'Pride and Prejudice' in lists[0]
+    assert b'To-order list (1)' in lists[1]
+    assert b'Frankenstein' in lists[1]
+    assert client.post('/cart/add/b1', data={'_csrf': csrf(client)}).status_code == 404
+    with pytest.raises(BusinessError, match='Book unavailable'):
+        purchase(repo, 'rc1', {'b1': 1})
+
+
+@pytest.mark.parametrize('stars', [0, 6, True, 4.9, '4.9', 'invalid'])
+def test_invalid_ratings_are_rejected(app, stars):
+    repo = app.extensions['sbs_repo']
+    with pytest.raises(BusinessError, match='Stars must be'):
+        submit_review(repo, 'rc1', 'b1', stars, 'badword')
+    assert repo.read('reviews') == []
+    assert repo.read('accounts')[0]['offense_count'] == 0
+
+
+def test_legacy_order_flags_are_recalculated(app):
+    repo = app.extensions['sbs_repo']
+    submit_review(repo, 'rc1', 'b1', 1, '')
+
+    def set_old_flag(db):
+        db['books'][0]['order_flag'] = 'no-order'
+
+    repo.commit(set_old_flag)
+    restarted = create_app(app.config)
+    book = restarted.extensions['sbs_repo'].read('books')[0]
+    assert (book['rating'], book['order_flag']) == (1, 'normal')
+
+
+def test_taboo_matching_censors_three_matches_without_warning(client, app):
+    login(client)
+    response = client.post('/book/b1/review', follow_redirects=True, data={
+        '_csrf': csrf(client), 'comment': 'BadWord! badword, BADWORD badwording',
+    })
+    assert b'moderation warning' not in response.data
+    assert b'*******! *******, ******* badwording' in response.data
+    repo = app.extensions['sbs_repo']
+    review = repo.read('reviews')[0]
+    assert review['taboo_count'] == 3
+    assert review['blocked'] is False
+    account = repo.read('accounts')[0]
+    assert account['offense_count'] == 0
+    assert account['status'] == 'active'
+
+
+def test_overlapping_taboo_entries_count_once_per_match(app):
+    repo = app.extensions['sbs_repo']
+    for word in ('bad word', 'word'):
+        admin_action(repo, 'su1', 'add_taboo', {'word': word})
+    result = submit_review(repo, 'rc1', 'b1', None, 'Bad word, bad word.')
+    assert result['review']['comment'] == '********, ********.'
+    assert result['review']['taboo_count'] == 2
+    assert result['review']['blocked'] is False
+    assert result['offense_count'] == 0
+
+
+@pytest.mark.parametrize('stars', ['', '5'])
+def test_blocked_comment_keeps_only_valid_rating(client, app, stars):
+    login(client)
+    response = client.post('/book/b1/review', follow_redirects=True, data={
+        '_csrf': csrf(client), 'stars': stars, 'comment': BLOCKED_COMMENT,
+    })
+    assert b'Your comment was blocked.' in response.data
+    assert b'You received one moderation warning.' in response.data
+    assert b'badword' not in response.data
+    repo = app.extensions['sbs_repo']
+    review = repo.read('reviews')[0]
+    assert review['blocked'] is True
+    assert review['comment'] == ''
+    assert review['taboo_count'] == 4
+    assert repo.read('accounts')[0]['offense_count'] == 1
+    if stars:
+        assert review['stars'] == 5
+        assert b'Your rating was recorded.' in response.data
+        assert b'Nobody has rated this book yet.' not in response.data
+        for _ in range(3):
+            submit_review(repo, 'vip1', 'b1', 5, '')
+        assert weighted_rating(repo.read(), 'b1') == (5, 'to-order')
+    else:
+        assert review['stars'] is None
+        assert b'Nobody has rated this book yet.' in response.data
+        assert weighted_rating(repo.read(), 'b1') == (0, 'normal')
+
+
+@pytest.mark.parametrize('account_id', [None, 'su1'])
+def test_visitors_and_staff_can_review_and_receive_warnings(client, app, account_id):
+    repo = app.extensions['sbs_repo']
+    accounts_before = repo.read('accounts')
+    if account_id:
+        login(client, account_id)
+    page = client.get('/book/b1')
+    assert b'Post review' in page.data
+    data = {'_csrf': csrf(client), 'stars': '4', 'comment': 'Excellent book, badword'}
+    response = client.post('/book/b1/review', data=data, follow_redirects=True)
+    assert b'Excellent book, *******' in response.data
+    assert b'moderation warning' not in response.data
+
+    data['comment'] = BLOCKED_COMMENT
+    for _ in range(3):
+        response = client.post('/book/b1/review', data=data, follow_redirects=True)
+        assert b'You received one moderation warning.' in response.data
+        assert b'Your account was suspended.' not in response.data
+        assert b'Your VIP status was removed.' not in response.data
+    reviews = repo.read('reviews')
+    assert len(reviews) == 4
+    assert all(review['account_id'] == account_id and review['stars'] == 4 for review in reviews)
+    assert reviews[0]['comment'] == 'Excellent book, *******'
+    assert all(review['blocked'] and review['comment'] == '' for review in reviews[1:])
+    assert weighted_rating(repo.read(), 'b1') == (4, 'normal')
+    if account_id:
+        staff = repo.read('accounts')[2]
+        assert (staff['offense_count'], staff['status'], staff['role']) == (3, 'active', 'SU')
+    else:
+        restarted = create_app(app.config)
+        public_page = restarted.test_client().get('/book/b1').data
+        assert b'Excellent book, *******' in public_page
+        assert b'<p class="reviews__big">4.0' in public_page
+        assert b'badword' not in public_page
+        assert b'moderation warning' not in public_page
+        assert b'moderation warning' not in client.get('/book/b1').data
+        assert repo.read('accounts') == accounts_before
+        assert repo.read('reviews') == reviews
+
+
+def test_vip_demotion_on_third_warning(client, app):
+    repo = app.extensions['sbs_repo']
+    login(client, 'vip1')
+    first = submit_review(repo, 'vip1', 'b1', None, BLOCKED_COMMENT)
+    assert first['offense_count'] == 1
+    assert first['status'] == 'active'
+    clean = submit_review(repo, 'vip1', 'b2', None, 'Fine book')
+    assert clean['offense_count'] == 1
+
+    data = {'_csrf': csrf(client), 'comment': BLOCKED_COMMENT}
+    second = client.post('/book/b2/review', data=data, follow_redirects=True)
+    assert b'Your account was suspended.' not in second.data
+    assert b'Your VIP status was removed.' not in second.data
+    vip = repo.read('accounts')[1]
+    assert (vip['offense_count'], vip['status'], vip['role']) == (2, 'active', 'VC')
+
+    third = client.post('/book/b1/review', data=data, follow_redirects=True)
+    assert b'Your account was suspended.' not in third.data
+    assert b'Your VIP status was removed.' in third.data
+    customer = repo.read('accounts')[1]
+    assert (customer['offense_count'], customer['status'], customer['role']) == (3, 'active', 'RC')
+    order = purchase(repo, 'vip1', {'b1': 1})
+    assert order['total_cents'] == order['subtotal_cents']
+    fourth = client.post('/book/b1/review', data=data, follow_redirects=True)
+    assert b'Your account was suspended.' in fourth.data
+
+
+def test_registered_customer_suspension_on_third_warning(client, app):
+    repo = app.extensions['sbs_repo']
+    for count in (1, 2):
+        result = submit_review(repo, 'rc1', 'b1', None, BLOCKED_COMMENT)
+        assert (result['offense_count'], result['status']) == (count, 'active')
+    login(client)
+    data = {'_csrf': csrf(client), 'comment': BLOCKED_COMMENT}
+    response = client.post('/book/b1/review', data=data, follow_redirects=True)
+    assert b'Your account was suspended.' in response.data
+    assert b'Post review' not in response.data
+    third = repo.read('accounts')[0]
+    assert third['offense_count'] == 3
+    assert third['status'] == 'suspended'
+    assert third['role'] == 'RC'
+    assert client.post('/book/b1/review', data=data).status_code == 403
+    with pytest.raises(BusinessError, match='Account suspended'):
+        submit_review(repo, 'rc1', 'b1', None, BLOCKED_COMMENT)
+    assert len(repo.read('reviews')) == 3
+    admin_action(repo, 'su1', 'reinstate', {'account_id': 'rc1'})
+    assert repo.read('accounts')[0]['offense_count'] == 3
+
+
+def test_startup_migrates_legacy_warning_counts_once(app):
+    repo = app.extensions['sbs_repo']
+    submit_review(repo, 'rc1', 'b1', None, BLOCKED_COMMENT)
+    submit_review(repo, 'rc1', 'b1', None, 'badword')
+    submit_review(repo, None, 'b1', None, BLOCKED_COMMENT)
+
+    def set_old_count(db):
+        del db['review_warning_counts_migrated']
+        db['accounts'][0].update(offense_count=2, status='suspended')
+
+    repo.commit(set_old_count)
+    expected = repo.read()
+    expected['accounts'][0]['offense_count'] = 1
+    expected['review_warning_counts_migrated'] = True
+    create_app(app.config)
+    assert repo.read() == expected
+
+    admin_action(repo, 'su1', 'reinstate', {'account_id': 'rc1'})
+    result = submit_review(repo, 'rc1', 'b1', None, BLOCKED_COMMENT)
+    assert (result['offense_count'], result['status']) == (2, 'active')
+
+    def simulate_archived_review(db):
+        db['reviews'].pop(0)
+
+    repo.commit(simulate_archived_review)
+    create_app(app.config)
+    assert repo.read('accounts')[0]['offense_count'] == 2
 
 def test_admin_reinstatement_and_audit(app):
     repo=app.extensions['sbs_repo']
