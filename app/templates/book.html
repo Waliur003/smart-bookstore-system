@@ -5,7 +5,7 @@
 <section class="detail" style="{{ ui.tone(book) }}">
   <div class="detail__stage"><span class="book3d" data-tilt><span class="book3d__in"><span class="book3d__pages"></span>{{ ui.cover(book,'is-morph') }}</span></span></div>
   <div class="detail__info"><h1>{{ book.title }}</h1>
-    <p class="detail__by">by <a href="{{ url_for('index',q=book.author) }}">{{ book.author }}</a></p>
+    <p class="detail__by">by <a href="{{ url_for('index',author=book.author) }}#shop">{{ book.author }}</a>{% if book.published_year %}, first published <a href="{{ url_for('index',decade=book.published_year - book.published_year % 10) }}#shop">{{ book.published_year }}</a>{% endif %}</p>
     <p class="detail__rate"><a href="#reviews">{{ ui.stars(book.rating, rated|length) }}</a>{% if book.order_flag=='to-order' %}<span class="tag">Highly rated by readers</span>{% endif %}</p>
     <p class="detail__desc">{{ book.description }}</p>
     <div class="buy">

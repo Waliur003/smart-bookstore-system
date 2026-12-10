@@ -6,6 +6,18 @@ BALANCE_POLICY = (
     'until store staff record a deposit that leaves a positive balance and reopen the account.'
 )
 
+# First publication years of the seeded titles.
+PUBLISHED = {
+    'Pride and Prejudice': 1813,
+    'Frankenstein': 1818,
+    'The Time Machine': 1895,
+    'The Adventures of Sherlock Holmes': 1892,
+    'Jane Eyre': 1847,
+    'The Wonderful Wizard of Oz': 1900,
+}
+# Placeholder years that earlier versions of the seed data stored.
+OLD_PLACEHOLDER_YEARS = (1813, 1895, 1900)
+
 def seed(repo):
     def apply(db):
         if db['accounts'] or db['books']:
@@ -16,6 +28,8 @@ def seed(repo):
                 db['review_warning_counts_migrated'] = True
             for book in db['books']:
                 book['rating'], book['order_flag'] = weighted_rating(db, book['id'])
+                if book['title'] in PUBLISHED and book.get('published_year') in OLD_PLACEHOLDER_YEARS:
+                    book['published_year'] = PUBLISHED[book['title']]
             for policy in db['policies']:
                 if (policy['id'] == 'balance' and
                         policy['text'] == 'An overspending order completes with a $1 fine, then a negative balance suspends purchasing.'):
@@ -36,8 +50,7 @@ def seed(repo):
             ('The Wonderful Wizard of Oz','L. Frank Baum','Fantasy',1499,11,'A fantasy adventure in Oz.'),
         ]
         db['books'] = [dict(id=f'b{i}', title=t, author=a, genre=g, price_cents=p, stock=s, description=d,
-                            published_year=1900 if i==6 else 1813 if i==1 else 1895,
-                            cover_url='', rating=0, order_flag='normal', sold=0)
+                            published_year=PUBLISHED[t], cover_url='', rating=0, order_flag='normal', sold=0)
                        for i,(t,a,g,p,s,d) in enumerate(titles,1)]
         db['taboo_words'] = ['spamword','badword','rudephrase']
         db['policies'] = [

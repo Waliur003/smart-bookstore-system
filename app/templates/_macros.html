@@ -71,10 +71,10 @@
 {%- endmacro %}
 
 {% macro card(book) -%}
-<article class="card" data-card data-id="{{ book.id }}" data-title="{{ book.title|lower }}" data-price="{{ book.price_cents }}" data-rating="{{ book.rating }}" data-sold="{{ book.sold }}" data-available="{{ can_order(book) }}">
+<article class="card" data-card data-id="{{ book.id }}" data-title="{{ book.title|lower }}" data-price="{{ book.price_cents }}" data-rating="{{ book.rating }}" data-sold="{{ book.sold }}" data-year="{{ book.published_year or 0 }}" data-available="{{ can_order(book) }}">
 <a class="card__cover" href="{{ url_for('book_details',book_id=book.id) }}" data-morph tabindex="-1" aria-hidden="true">{{ cover(book) }}</a>
 <div class="card__body"><h3 class="card__title"><a href="{{ url_for('book_details',book_id=book.id) }}" data-morph>{{ book.title }}</a></h3>
-<p class="card__author">{{ book.author }}</p>
+<p class="card__author">{{ book.author }}{% if book.published_year %}, {{ book.published_year }}{% endif %}</p>
 <p class="card__rating">{{ stars(book.rating) }}</p>
 <p class="card__price"><strong>{{ book.price_cents|money }}</strong> {{ stock(book) }}</p>
 {% if can_order(book) %}{{ add_button(book,'btn btn--line btn--wide') }}{% endif %}</div></article>
