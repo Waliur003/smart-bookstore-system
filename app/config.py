@@ -11,6 +11,8 @@ class Config:
     DEMO_MODE = os.environ.get('DEMO_MODE', '0') == '1'
     OLLAMA_URL = os.environ.get('OLLAMA_URL', 'http://127.0.0.1:11434')
     OLLAMA_MODEL = os.environ.get('OLLAMA_MODEL', 'llama3.2:3b')
+    LOCAL_SPEECH = os.environ.get('LOCAL_SPEECH', '0') == '1'
+    LOCAL_SPEECH_MODEL = os.environ.get('LOCAL_SPEECH_MODEL', 'tiny.en')
     MAX_CONTENT_LENGTH = 6 * 1024 * 1024
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = 'Lax'

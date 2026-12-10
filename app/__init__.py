@@ -1,7 +1,7 @@
 import os
 import secrets
 from functools import wraps
-from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, send_from_directory, session, url_for
+from flask import Flask, Response, abort, flash, g, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 from .config import Config
 from .services import record_view
 from .repository import Repository
@@ -11,6 +11,7 @@ from .services import (BusinessError,add_funds,admin_action,catalog,create_staff
 from .ai import answer
 from .biometrics import recognize,BiometricUnavailable
 from .image_search import save_cover,search_by_image
+from .local_speech import SpeechUnavailable, transcribe, synthesize
 
 def create_app(test_config=None):
     app=Flask(__name__)
@@ -264,7 +265,15 @@ def create_app(test_config=None):
                            key=lambda account: account['name'].casefold())
         staff = sorted((account for account in g.db['accounts'] if account['role'] == 'SU'),
                        key=lambda account: account['name'].casefold())
-        return render_template('admin.html',books=g.db['books'],held=held,customers=customers,staff=staff,
+        account_names = {a['id']: a['name'] for a in g.db['accounts']}
+        book_titles = {b['id']: b['title'] for b in g.db['books']}
+        blocked_reviews = [
+            {'review': r, 'customer': account_names.get(r.get('account_id'), 'Visitor'),
+             'book': book_titles.get(r['book_id'], 'Unknown book')}
+            for r in sorted((r for r in g.db['reviews'] if r.get('blocked')),
+                            key=lambda r: r['created_at'], reverse=True)[:100]
+        ]
+        return render_template('admin.html',blocked_reviews=blocked_reviews,books=g.db['books'],held=held,customers=customers,staff=staff,
                                demo=app.config['DEMO_MODE'],seed_ids=SEED_IDS,
                                taboo_words=g.db['taboo_words'],audit=list(reversed(g.db['audit']))[:20])
 
@@ -310,7 +319,36 @@ def create_app(test_config=None):
     def cover_image(name):return send_from_directory(app.config['COVER_PATH'],name)
 
     @app.route('/voice')
-    def voice():return render_template('voice.html')
+    def voice():
+        return render_template('voice.html', local_speech=app.config.get('LOCAL_SPEECH', False))
+
+    @app.post('/api/voice/transcribe')
+    def local_voice_transcribe():
+        if not app.config.get('LOCAL_SPEECH', False):
+            abort(404)
+        upload = request.files.get('audio')
+        if upload is None:
+            return jsonify({'error': 'Record audio first.'}), 400
+        try:
+            result = transcribe(upload.read(), upload.mimetype or 'audio/webm')
+        except ValueError as exc:
+            return jsonify({'error': str(exc)}), 400
+        except SpeechUnavailable as exc:
+            return jsonify({'error': str(exc)}), 503
+        return jsonify({'text': result})
+
+    @app.post('/api/voice/speak')
+    def local_voice_speak():
+        if not app.config.get('LOCAL_SPEECH', False):
+            abort(404)
+        try:
+            wav = synthesize(request.form.get('text', ''))
+        except ValueError as exc:
+            return jsonify({'error': str(exc)}), 400
+        except SpeechUnavailable as exc:
+            return jsonify({'error': str(exc)}), 503
+        return Response(wav, mimetype='audio/wav',
+                        headers={'Cache-Control': 'no-store'})
 
     @app.get('/api/books')
     def api_books():return jsonify(catalog(g.db,request.args.get('q',''),request.args.get('genre',''),

@@ -445,11 +445,27 @@
   if (small && Recognition) { small.hidden = false; small.addEventListener('click', () => listen(small)); }
 
   if (big) {
+    const useLocalSpeech = big.closest('[data-local-speech]')?.dataset.localSpeech === '1';
     const form = $('#voice-command-form'), commandInput = $('#voice-command');
     let results = [], selected = null, reviewedOrder = null, busy = false;
     let lastResponse = status.textContent;
 
-    function speak(text) {
+    async function speak(text) {
+      if (useLocalSpeech) {
+        try {
+          const response = await fetch('/api/voice/speak', {
+            method: 'POST', credentials: 'same-origin',
+            body: new URLSearchParams({ _csrf: csrf(), text: text.slice(0, 700) })
+          });
+          if (!response.ok) throw new Error('Local text-to-speech unavailable.');
+          const blob = await response.blob();
+          const url = URL.createObjectURL(blob);
+          const audio = new Audio(url);
+          audio.onended = () => URL.revokeObjectURL(url);
+          await audio.play();
+          return;
+        } catch (err) { /* Stay offline; the written response remains available. */ return; }
+      }
       if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
       window.speechSynthesis.cancel();
       window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
@@ -543,7 +559,57 @@
       runCommand(commandInput.value);
     });
     $('#voice-repeat').addEventListener('click', () => speak(lastResponse));
+    let localRecorder = null;
+    async function recordLocalCommand() {
+      if (localRecorder?.state === 'recording') {
+        localRecorder.stop();
+        return;
+      }
+      if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+        return respond('Microphone recording is not supported. Type a command instead.');
+      }
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const parts = [];
+        const recorder = new MediaRecorder(stream);
+        localRecorder = recorder;
+        recorder.ondataavailable = event => { if (event.data.size) parts.push(event.data); };
+        recorder.onstop = async () => {
+          stream.getTracks().forEach(track => track.stop());
+          big.classList.remove('is-on');
+          status.textContent = 'Transcribing on this computer...';
+          try {
+            const clip = new Blob(parts, { type: recorder.mimeType || 'audio/webm' });
+            const payload = new FormData();
+            payload.append('_csrf', csrf());
+            payload.append('audio', clip, 'command.webm');
+            const reply = await fetch('/api/voice/transcribe', {
+              method: 'POST', credentials: 'same-origin', body: payload
+            });
+            const data = await reply.json();
+            if (!reply.ok) throw new Error(data.error || 'Transcription failed.');
+            if (!data.text) return respond('No speech recognized. Try again or type the command.');
+            commandInput.value = data.text;
+            await runCommand(data.text);
+          } catch (err) { respond(err.message || 'Could not process local audio.'); }
+          finally { localRecorder = null; }
+        };
+        recorder.start();
+        big.classList.add('is-on');
+        status.textContent = 'Recording locally. Press again to stop (max 7 seconds).';
+        setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, 7000);
+      } catch (err) {
+        if (stream) stream.getTracks().forEach(track => track.stop());
+        respond('Microphone unavailable. Allow access or type a command.');
+      }
+    }
+
     big.addEventListener('click', () => {
+      if (useLocalSpeech) {
+        if (!busy) recordLocalCommand();
+        return;
+      }
       if (busy || big.disabled) return;
       if (!Recognition) return respond('Speech recognition is unavailable. Use the typed command box.');
       if (window.speechSynthesis) window.speechSynthesis.cancel();

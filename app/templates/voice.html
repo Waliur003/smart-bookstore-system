@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% import '_macros.html' as ui with context %}
 {% block title %}Voice accessibility{% endblock %}
 {% block content %}
-<div class="wrap page voice">
+<div class="wrap page voice" data-local-speech="{{ '1' if local_speech else '0' }}">
   <h1>Voice accessibility</h1>
   <p class="lede">Search for books, listen to their details, and manage your cart with spoken or typed commands.</p>
   <button class="mic" type="button" id="voice-start">{{ ui.icon('mic') }}<span class="sr">Listen for a command</span></button>
@@ -24,7 +24,11 @@
     </ul>
   </details>
   <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  {% if local_speech %}
+  <p class="muted">Local voice mode enabled. Press the microphone to record; press it again to stop, or recording stops after 7 seconds. Transcription uses faster-whisper on this computer; spoken replies use espeak-ng. The first model setup may require a download. Typed commands always work.</p>
+  {% else %}
   <p class="muted">Voice recognition depends on your browser and may send audio to its speech service. Typed commands work without speech recognition. Purchases are simulated and require a customer account.</p>
+  {% endif %}
   <a href="{{ url_for('index') }}">Browse visually</a>
   <a href="{{ url_for('cart') }}">Open cart</a>
 </div>
