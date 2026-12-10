@@ -10,7 +10,7 @@ from .services import decade_of
 from .services import (BusinessError,add_funds,admin_action,catalog,create_staff,purchase,recommendations,register_visitor,submit_review,valid_stars)
 from .ai import answer
 from .biometrics import recognize,BiometricUnavailable
-from .image_search import save_cover,search_by_image
+from .image_search import bundled_cover_url,save_cover,search_by_image
 from .local_speech import SpeechUnavailable, transcribe, synthesize
 
 def create_app(test_config=None):
@@ -40,7 +40,7 @@ def create_app(test_config=None):
             if not secrets.compare_digest(str(token or ''),session['csrf']):abort(400,'Invalid CSRF token')
 
     @app.context_processor
-    def template_globals():return {'current_user':g.get('user'),'csrf_token':lambda:session['csrf']}
+    def template_globals():return {'current_user':g.get('user'),'csrf_token':lambda:session['csrf'],'bundled_cover_url':bundled_cover_url}
 
     @app.template_filter('money')
     def money(cents):return f'${cents/100:,.2f}'
