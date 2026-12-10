@@ -44,16 +44,35 @@ def discount(role, subtotal):
     return int((Decimal(subtotal) * (Decimal('0.90') if role == 'VC' else Decimal('1')))
                .quantize(Decimal('1'), rounding=ROUND_HALF_UP))
 
-def catalog(db, keyword='', genre=''):
-    keyword, genre = keyword.strip().casefold(), genre.strip().casefold()
+def decade_of(year):
+    return year - year % 10 if isinstance(year, int) else None
+
+def parse_year(value):
+    """Optional publication year: blank means unknown; otherwise a whole year up to this one."""
+    if value in ('', None):
+        return None
+    try:
+        year = int(value)
+    except (TypeError, ValueError):
+        raise BusinessError('Year must be a whole number, like 1847.')
+    if not 1000 <= year <= datetime.now(timezone.utc).year:
+        raise BusinessError('Year must be between 1000 and this year.')
+    return year
+
+def catalog(db, keyword='', genre='', author='', decade=None):
+    keyword, genre, author = keyword.strip().casefold(), genre.strip().casefold(), author.strip().casefold()
     matches = []
     for book in db['books']:
         category = book['genre'].casefold()
         if genre and category != genre:
             continue
+        if author and book['author'].casefold() != author:
+            continue
+        year = book.get('published_year')
+        if decade is not None and decade_of(year) != decade:
+            continue
 
         search_text = ' '.join(book[field] for field in ('title', 'author', 'description')).casefold()
-        year = book.get('published_year')
         matches_year = year is not None and keyword == str(year)
         if keyword in search_text or keyword in category or matches_year:
             matches.append(book)
@@ -215,9 +234,10 @@ def admin_action(repo, staff_id, action, data):
             genre=str(data.get('genre','')).strip()[:80]
             try: price=int(data.get('price_cents')); stock=int(data.get('stock'))
             except (TypeError,ValueError): raise BusinessError('Price and stock must be integers.')
+            year=parse_year(data.get('published_year'))
             if not all((title,author,genre)) or price<=0 or stock<0: raise BusinessError('Invalid book fields.')
             b={'id':uid(),'title':title,'author':author,'genre':genre,'price_cents':price,'stock':stock,
-               'description':str(data.get('description',''))[:1000],'published_year':None,'cover_url':'',
+               'description':str(data.get('description',''))[:1000],'published_year':year,'cover_url':'',
                'rating':0,'order_flag':'normal','sold':0}
             db['books'].append(b)
             target=b['id']
@@ -235,6 +255,8 @@ def admin_action(repo, staff_id, action, data):
                     except (ValueError,TypeError):raise BusinessError('Invalid numeric field.')
                     if val<0:raise BusinessError('Negative value not allowed.')
                     b[fld]=val
+            if 'published_year' in data:
+                b['published_year']=parse_year(data['published_year'])
             target=b['id']
         elif action in ('add_taboo','remove_taboo'):
             word=str(data.get('word','')).strip().casefold()

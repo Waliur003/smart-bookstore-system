@@ -5,6 +5,7 @@ from flask import Flask, abort, flash, g, jsonify, redirect, render_template, re
 from .config import Config
 from .repository import Repository
 from .seed import seed
+from .services import decade_of
 from .services import (BusinessError,add_funds,admin_action,catalog,purchase,recommendations,submit_review,valid_stars)
 from .ai import answer
 from .biometrics import recognize,BiometricUnavailable
@@ -60,10 +61,23 @@ def create_app(test_config=None):
     @app.route('/')
     def index():
         q=request.args.get('q','')[:120];genre=request.args.get('genre','')[:80]
-        books=catalog(g.db,q,genre)
+        author=request.args.get('author','')[:150];decade=decade_arg()
+        books=catalog(g.db,q,genre,author,decade)
         genres=sorted(set(b['genre'] for b in g.db['books']))
-        return render_template('catalog.html',books=books,q=q,genre=genre,genres=genres,
+        authors=sorted(set(b['author'] for b in g.db['books']),key=lambda name:name.split()[-1].casefold())
+        decades=sorted(set(decade_of(b.get('published_year')) for b in g.db['books'])-{None})
+        current={'q':q,'genre':genre,'author':author,'decade':decade}
+        def filter_url(**changes):
+            # Link to the catalog with one filter changed and the others kept.
+            args={k:v for k,v in dict(current,**changes).items() if v not in ('',None)}
+            return url_for('index',**args)+'#shop'
+        return render_template('catalog.html',books=books,q=q,genre=genre,genres=genres,author=author,authors=authors,
+                               decade=decade,decades=decades,filter_url=filter_url,
                                suggested=recommendations(g.db,g.user['id'] if g.user else None))
+
+    def decade_arg():
+        try:return decade_of(int(request.args.get('decade','')))
+        except ValueError:return None
 
     @app.route('/book/<book_id>')
     def book_details(book_id):
@@ -210,6 +224,7 @@ def create_app(test_config=None):
     def voice():return render_template('voice.html')
 
     @app.get('/api/books')
-    def api_books():return jsonify(catalog(g.db,request.args.get('q',''),request.args.get('genre','')))
+    def api_books():return jsonify(catalog(g.db,request.args.get('q',''),request.args.get('genre',''),
+                                           request.args.get('author',''),decade_arg()))
 
     return app

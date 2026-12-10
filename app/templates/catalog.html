@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% import '_macros.html' as ui with context %}
-{% block title %}{% if q %}Results for {{ q }}{% elif genre %}{{ genre }}{% else %}Books{% endif %}{% endblock %}
+{% block title %}{% if q %}Results for {{ q }}{% elif genre or author or decade %}{{ [genre, author, (decade ~ 's') if decade else '']|select|join(', ') }}{% else %}Books{% endif %}{% endblock %}
 {% block content %}
-{% set searching = q or genre %}
+{% set searching = q or genre or author or decade %}
 {% if not searching and books %}
 <h1 class="sr">Smart Bookstore</h1>
 {% set table = ((suggested + books)|unique(attribute='id')|list)[:6] %}
@@ -28,16 +28,22 @@
 <section class="wrap block shop" id="shop">
   <aside class="filters" aria-label="Filter books">
     <div><h2 class="filters__h">Category</h2>
-    <ul class="filters__list"><li><a href="{{ url_for('index',q=q or none) }}#shop" {% if not genre %}aria-current="true"{% endif %}>All categories</a></li>
-    {% for n in genres %}<li><a href="{{ url_for('index',genre=n,q=q or none) }}#shop" {% if n==genre %}aria-current="true"{% endif %}>{{ n }}</a></li>{% endfor %}</ul></div>
+    <ul class="filters__list"><li><a href="{{ filter_url(genre='') }}" {% if not genre %}aria-current="true"{% endif %}>All categories</a></li>
+    {% for n in genres %}<li><a href="{{ filter_url(genre=n) }}" {% if n==genre %}aria-current="true"{% endif %}>{{ n }}</a></li>{% endfor %}</ul></div>
+    <div><h2 class="filters__h">Author</h2>
+    <ul class="filters__list"><li><a href="{{ filter_url(author='') }}" {% if not author %}aria-current="true"{% endif %}>All authors</a></li>
+    {% for n in authors %}<li><a href="{{ filter_url(author=n) }}" {% if n==author %}aria-current="true"{% endif %}>{{ n }}</a></li>{% endfor %}</ul></div>
+    {% if decades %}<div><h2 class="filters__h">Published</h2>
+    <ul class="filters__list"><li><a href="{{ filter_url(decade=none) }}" {% if decade is none %}aria-current="true"{% endif %}>Any time</a></li>
+    {% for d in decades %}<li><a href="{{ filter_url(decade=d) }}" {% if d==decade %}aria-current="true"{% endif %}>{{ d }}s</a></li>{% endfor %}</ul></div>{% endif %}
     {% if books %}{% set prices = books|map(attribute='price_cents')|list %}
     <div data-js hidden><h2 class="filters__h"><label for="max-price">Price</label></h2>
     <input id="max-price" type="range" min="{{ prices|min }}" max="{{ prices|max }}" value="{{ prices|max }}" step="1" data-filter-price {% if prices|min == prices|max %}disabled{% endif %}><p class="filters__out">Up to <output data-price-out>{{ prices|max|money }}</output></p></div>
     <div data-js hidden><h2 class="filters__h">Availability</h2><label class="check"><input type="checkbox" data-filter-stock> Ready to order</label></div>{% endif %}
   </aside>
   <div class="shop__main">
-    <div class="shop__bar"><div>{% if searching %}<h1 class="shop__h">{% if q %}Results for “{{ q }}”{% if genre %} in {{ genre }}{% endif %}{% else %}{{ genre }}{% endif %}</h1>{% else %}<h2 class="shop__h">All books</h2>{% endif %}<p class="muted" data-count aria-live="polite">{{ books|length }} {{ 'book' if books|length==1 else 'books' }}</p></div>
-    {% if books %}<label class="sort" data-js hidden>Sort by <select data-sort><option value="title">Title, A to Z</option><option value="price">Price, low to high</option><option value="price-desc">Price, high to low</option><option value="rating-desc">Highest rated</option><option value="sold-desc">Best selling</option></select></label>{% endif %}</div>
+    <div class="shop__bar"><div>{% if searching %}{% set narrowed = [genre, ('by ' ~ author) if author else '', ('from the ' ~ decade ~ 's') if decade else '']|select|join(', ') %}<h1 class="shop__h">{% if q %}Results for “{{ q }}”{% if narrowed %} ({{ narrowed }}){% endif %}{% else %}{{ narrowed[:1]|upper }}{{ narrowed[1:] }}{% endif %}</h1>{% else %}<h2 class="shop__h">All books</h2>{% endif %}<p class="muted" data-count aria-live="polite">{{ books|length }} {{ 'book' if books|length==1 else 'books' }}</p></div>
+    {% if books %}<label class="sort" data-js hidden>Sort by <select data-sort><option value="title">Title, A to Z</option><option value="price">Price, low to high</option><option value="price-desc">Price, high to low</option><option value="rating-desc">Highest rated</option><option value="sold-desc">Best selling</option><option value="year">Oldest first</option><option value="year-desc">Newest first</option></select></label>{% endif %}</div>
     <div class="grid" data-grid>{% for b in books %}{{ ui.card(b) }}{% endfor %}</div>
     <div class="empty" data-empty {% if books %}hidden{% endif %}><h3>{% if books %}No books match these filters{% else %}No books found{% endif %}</h3><p>{% if books %}Raise the price limit or include books that are out of stock.{% else %}Try a title, author, category, or four-digit publication year.{% endif %}</p><a class="btn btn--line" href="{{ url_for('index') }}#shop">Show all books</a></div>
   </div>
