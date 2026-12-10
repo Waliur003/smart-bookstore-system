@@ -30,9 +30,19 @@ def discount(role, subtotal):
 
 def catalog(db, keyword='', genre=''):
     keyword, genre = keyword.strip().casefold(), genre.strip().casefold()
-    matches = [b for b in db['books'] if (not keyword or keyword in (' '.join([b['title'],b['author'],b['description']])).casefold())
-               and (not genre or b['genre'].casefold()==genre)]
-    return sorted(matches, key=lambda b: b['title'].casefold())
+    matches = []
+    for book in db['books']:
+        category = book['genre'].casefold()
+        if genre and category != genre:
+            continue
+
+        search_text = ' '.join(book[field] for field in ('title', 'author', 'description')).casefold()
+        year = book.get('published_year')
+        matches_year = year is not None and keyword == str(year)
+        if keyword in search_text or keyword in category or matches_year:
+            matches.append(book)
+
+    return sorted(matches, key=lambda book: book['title'].casefold())
 
 def purchase(repo, account_id, cart):
     if not isinstance(cart, dict) or not cart:
