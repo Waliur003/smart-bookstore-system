@@ -5,7 +5,37 @@
   'The Time Machine': {'file':'the-time-machine','band':'#FFDDB0','ink':'#4A1426','bg':'#F7A650','title':'#5B1A2E','place':'top'},
   'The Adventures of Sherlock Holmes': {'file':'the-adventures-of-sherlock-holmes','band':'#F2C14E','ink':'#1B2831','bg':'#2F4350','title':'#F2C14E','place':'top'},
   'Jane Eyre': {'file':'jane-eyre','band':'#CBD8EC','ink':'#14264A','bg':'#101C30','title':'#F3EAD0','place':'bottom'},
-  'The Wonderful Wizard of Oz': {'file':'the-wonderful-wizard-of-oz','band':'#BFE8CF','ink':'#0A4A35','bg':'#0F6B4B','title':'#FFD23F','place':'top'}
+  'The Wonderful Wizard of Oz': {'file':'the-wonderful-wizard-of-oz','band':'#BFE8CF','ink':'#0A4A35','bg':'#0F6B4B','title':'#FFD23F','place':'top'},
+  'Dracula': {'band':'#231526','ink':'#edbd93','title':'#edbd93','place':'top'},
+  'The Picture of Dorian Gray': {'band':'#143e39','ink':'#f4d9a4','title':'#f4d9a4','place':'top'},
+  'Moby-Dick': {'band':'#12394e','ink':'#f5e8ce','title':'#f5e8ce','place':'top'},
+  'Little Women': {'band':'#a84c54','ink':'#fff0d6','title':'#fff0d6','place':'top'},
+  'A Tale of Two Cities': {'band':'#263b58','ink':'#e9c58b','title':'#e9c58b','place':'top'},
+  'Great Expectations': {'band':'#4d382e','ink':'#eedab5','title':'#eedab5','place':'top'},
+  'Oliver Twist': {'band':'#34505a','ink':'#f2d0a0','title':'#f2d0a0','place':'top'},
+  'Wuthering Heights': {'band':'#33473f','ink':'#fff0d3','title':'#fff0d3','place':'top'},
+  'The Count of Monte Cristo': {'band':'#203e50','ink':'#f3d7a3','title':'#f3d7a3','place':'top'},
+  'The Three Musketeers': {'band':'#7c303b','ink':'#f8e2b4','title':'#f8e2b4','place':'top'},
+  'Treasure Island': {'band':'#1c5257','ink':'#f6db9f','title':'#f6db9f','place':'top'},
+  'Strange Case of Dr Jekyll and Mr Hyde': {'band':'#352942','ink':'#e6d3ad','title':'#e6d3ad','place':'top'},
+  'The War of the Worlds': {'band':'#26394e','ink':'#f2dd9b','title':'#f2dd9b','place':'top'},
+  'The Invisible Man': {'band':'#34495e','ink':'#f0e5d7','title':'#f0e5d7','place':'top'},
+  'Twenty Thousand Leagues Under the Seas': {'band':'#14384a','ink':'#f2c982','title':'#f2c982','place':'top'},
+  'Around the World in Eighty Days': {'band':'#7e432d','ink':'#fae2ad','title':'#fae2ad','place':'top'},
+  'Journey to the Center of the Earth': {'band':'#3b4334','ink':'#f5df9f','title':'#f5df9f','place':'top'},
+  'The Secret Garden': {'band':'#315b44','ink':'#fff0d3','title':'#fff0d3','place':'top'},
+  'A Little Princess': {'band':'#744e72','ink':'#ffe6c8','title':'#ffe6c8','place':'top'},
+  'Anne of Green Gables': {'band':'#40624a','ink':'#ffedcd','title':'#ffedcd','place':'top'},
+  'The Call of the Wild': {'band':'#28484e','ink':'#f4e8d4','title':'#f4e8d4','place':'top'},
+  'White Fang': {'band':'#38495b','ink':'#e7e9df','title':'#e7e9df','place':'top'},
+  'The Scarlet Letter': {'band':'#2b3038','ink':'#f5d7ac','title':'#f5d7ac','place':'top'},
+  'The Adventures of Tom Sawyer': {'band':'#355c65','ink':'#f6d7a0','title':'#f6d7a0','place':'top'},
+  'Adventures of Huckleberry Finn': {'band':'#594833','ink':'#fae5ae','title':'#fae5ae','place':'top'},
+  'The Wonderful Adventures of Nils': {'band':'#496b75','ink':'#f8e3b5','title':'#f8e3b5','place':'top'},
+  'The Hound of the Baskervilles': {'band':'#293b38','ink':'#d8d3aa','title':'#d8d3aa','place':'top'},
+  'The Moonstone': {'band':'#213f58','ink':'#f6dfa5','title':'#f6dfa5','place':'top'},
+  'The Woman in White': {'band':'#6b5266','ink':'#fff3dc','title':'#fff3dc','place':'top'},
+  'The Legend of Sleepy Hollow': {'band':'#3e323d','ink':'#f6d19a','title':'#f6d19a','place':'top'}
 } %}
 {# Used for books staff add that have no artwork of their own. #}
 {% set spare = [
@@ -22,13 +52,14 @@
 {%- endmacro %}
 
 {% macro art_url(book) -%}
-{%- if book.cover_url -%}{{ book.cover_url }}{%- elif art.get(book.title) -%}{{ url_for('static',filename='img/covers/'~art[book.title].file~'.svg') }}{%- endif -%}
+{{- book.cover_url or bundled_cover_url(book) -}}
 {%- endmacro %}
 
 {% macro cover(book, cls='') -%}
 {%- set a = art.get(book.title) or spare[book.title|length % 5] -%}
-{%- if book.cover_url -%}
-<span class="cover {{ cls }}"><img src="{{ book.cover_url }}" alt="Cover of {{ book.title }}"></span>
+{%- set cover_src = art_url(book) -%}
+{%- if cover_src -%}
+<span class="cover {{ cls }}"><img src="{{ cover_src }}" alt="Cover of {{ book.title }} by {{ book.author }}"></span>
 {%- else -%}
 <span class="cover cover--{{ a.place }}{% if not a.file %} cover--plain{% endif %} {{ cls }}" role="img" aria-label="Cover of {{ book.title }} by {{ book.author }}" style="--cover-bg:{{ a.bg or a.band }};--cover-ink:{{ a.title }}">
 {%- if a.file %}<img src="{{ url_for('static',filename='img/covers/'~a.file~'.svg') }}" alt="">{% endif -%}

@@ -13,7 +13,7 @@ import re
 import time
 from pathlib import Path
 
-from flask import current_app
+from flask import current_app, url_for
 from PIL import Image, ImageChops, ImageOps, UnidentifiedImageError
 
 from .services import BusinessError
@@ -31,13 +31,25 @@ def slug(title):
     return re.sub(r'[^a-z0-9]+', '-', title.casefold()).strip('-')
 
 
+def bundled_cover_file(book):
+    path = Path(current_app.static_folder) / 'img' / 'covers' / 'search' / (slug(book['title']) + '.jpg')
+    return path if path.is_file() else None
+
+
+def bundled_cover_url(book):
+    path = bundled_cover_file(book)
+    if path is not None:
+        return url_for('static', filename='img/covers/search/' + path.name)
+    return ''
+
+
 def cover_file(book):
     """Path of the raster cover used for matching, or None when the book has none."""
     url = book.get('cover_url') or ''
     if url.startswith('/covers/'):
         path = Path(current_app.config['COVER_PATH']) / url.rsplit('/', 1)[-1]
     else:
-        path = Path(current_app.static_folder) / 'img' / 'covers' / 'search' / (slug(book['title']) + '.jpg')
+        return bundled_cover_file(book)
     return path if path.is_file() else None
 
 
