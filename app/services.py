@@ -139,14 +139,46 @@ def submit_review(repo, account_id, book_id, stars, comment):
     return repo.commit(txn)
 
 def recommendations(db, account_id=None):
-    eligible=[b for b in db['books'] if b['stock']>0 and b['order_flag']!='no-order']
-    acc_orders=[o for o in db['orders'] if o['account_id']==account_id] if account_id else []
-    book_by_id={b['id']:b for b in db['books']}
-    preference={book_by_id[line['book_id']]['genre'] for o in acc_orders for line in o['lines'] if line['book_id'] in book_by_id}
-    purchased={line['book_id'] for o in acc_orders for line in o['lines']}
-    eligible.sort(key=lambda b: (b['genre'] in preference,b['sold'],b['rating']), reverse=True)
-    unpurchased=[b for b in eligible if b['id'] not in purchased]
-    return (unpurchased or eligible)[:3]
+    eligible = [book for book in db['books']
+                if book['stock'] > 0 and book['order_flag'] != 'no-order']
+    books_by_id = {book['id']: book for book in db['books']}
+    purchased = set()
+    genre_scores = {}
+    author_scores = {}
+
+    def add_preference(book_id, weight):
+        book = books_by_id.get(book_id)
+        if book is not None:
+            genre = book['genre'].casefold()
+            author = book['author'].casefold()
+            genre_scores[genre] = genre_scores.get(genre, 0) + weight
+            author_scores[author] = author_scores.get(author, 0) + weight
+
+    if account_id is not None:
+        for order in db['orders']:
+            if order['account_id'] != account_id or order['status'] != 'completed':
+                continue
+            for line in order['lines']:
+                purchased.add(line['book_id'])
+                add_preference(line['book_id'], 2)
+
+        # Use the latest rating per title so repeated reviews do not amplify a preference.
+        latest_ratings = {}
+        for review in db['reviews']:
+            if review['account_id'] == account_id and valid_stars(review.get('stars')):
+                latest_ratings[review['book_id']] = review['stars']
+        for book_id, stars in latest_ratings.items():
+            add_preference(book_id, stars - 3)
+
+    def rank(book):
+        preference = (genre_scores.get(book['genre'].casefold(), 0)
+                      + 2 * author_scores.get(book['author'].casefold(), 0))
+        return (-preference, -book['sold'], -book['rating'], book['title'].casefold())
+
+    eligible.sort(key=rank)
+    unpurchased = [book for book in eligible if book['id'] not in purchased]
+    purchased_books = [book for book in eligible if book['id'] in purchased]
+    return (unpurchased + purchased_books)[:3]
 
 def admin_action(repo, staff_id, action, data):
     def txn(db):
