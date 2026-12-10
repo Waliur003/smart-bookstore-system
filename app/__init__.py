@@ -3,6 +3,7 @@ import secrets
 from functools import wraps
 from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
 from .config import Config
+from .services import record_view
 from .repository import Repository
 from .seed import seed
 from .services import (BusinessError,add_funds,admin_action,catalog,purchase,recommendations,submit_review,valid_stars)
@@ -69,6 +70,11 @@ def create_app(test_config=None):
     def book_details(book_id):
         book=next((b for b in g.db['books'] if b['id']==book_id),None)
         if not book:abort(404)
+        seen=session.get('viewed',[])
+        if book_id not in seen:
+            # Count each book once per visit so refreshing a page does not inflate it.
+            record_view(repo,g.user['id'] if g.user else None,book_id)
+            session['viewed']=(seen+[book_id])[-200:]
         submissions = [r for r in g.db['reviews'] if r['book_id'] == book_id]
         reviews = [r for r in submissions if not r['blocked']]
         rated = [r for r in submissions if valid_stars(r.get('stars'))]
@@ -160,7 +166,10 @@ def create_app(test_config=None):
     @required('RC','VC','SU')
     def account():
         orders=[o for o in g.db['orders'] if o['account_id']==g.user['id']]
-        return render_template('account.html',orders=orders)
+        books={b['id']:b for b in g.db['books']}
+        history=sorted((v for v in g.db['views'] if v['account_id']==g.user['id'] and v['book_id'] in books),
+                       key=lambda v:v['last_viewed_at'],reverse=True)
+        return render_template('account.html',orders=orders,viewed=[books[v['book_id']] for v in history][:4])
 
     @app.post('/book/<book_id>/review')
     def review(book_id):

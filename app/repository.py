@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 from filelock import FileLock
 
-COLLECTIONS = ('accounts', 'sessions', 'books', 'orders', 'reviews', 'audit', 'taboo_words', 'policies')
+COLLECTIONS = ('accounts', 'sessions', 'books', 'orders', 'reviews', 'audit', 'taboo_words', 'policies', 'views')
 
 class Repository:
     def __init__(self, filename):
@@ -73,3 +73,6 @@ class Repository:
         for r in db['reviews']:
             if r['book_id'] not in books or (r['account_id'] is not None and r['account_id'] not in accounts):
                 raise ValueError('Orphaned review')
+        for v in db['views']:
+            if v['book_id'] not in books or v['account_id'] not in accounts:
+                raise ValueError('Orphaned browsing record')
