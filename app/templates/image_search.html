@@ -1,0 +1,13 @@
+{% extends 'base.html' %}{% import '_macros.html' as ui with context %}{% block title %}Search by picture{% endblock %}
+{% block content %}<div class="wrap page signin"><h1>Search by picture</h1>
+<p class="lede">Have a book in front of you, or a screenshot of one? Upload a picture of its cover and we will find it in the store.</p>
+<form class="stack" method="post" action="{{ url_for('image_search') }}" enctype="multipart/form-data"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <label class="drop" data-drop><input type="file" name="picture" accept="image/*" capture="environment" required>{{ ui.icon('camera') }}<strong data-drop-title>Choose or take a photo of a cover</strong><span class="muted" data-drop-hint>JPG or PNG. Fill the photo with the cover for the best match.</span><img alt="" data-drop-preview hidden></label>
+  <button class="btn btn--big">Find this book</button></form>
+<p class="muted">Your picture is compared on this computer and is not saved.</p>
+{% if results is not none %}
+<section class="block"><h2>{% if results %}{{ 'Best match' if results|length==1 else 'Best matches' }}{% else %}No match found{% endif %}</h2>
+{% if results %}<div class="grid grid--row">{% for b, score in results %}<div>{{ ui.card(b) }}<p class="muted">{{ (score*100)|round|int }}% similar</p></div>{% endfor %}</div>
+{% else %}<div class="empty"><h3>We could not match that picture to a cover</h3><p>Try a straighter, brighter photo, or search by title instead.</p><a class="btn btn--line" href="{{ url_for('index') }}#shop">Browse all books</a></div>{% endif %}
+</section>{% endif %}
+</div>{% endblock %}

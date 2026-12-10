@@ -8,3 +8,4 @@ data/store.json
 data/*.lock
 data/biometrics/
 .DS_Store
+data/covers/
