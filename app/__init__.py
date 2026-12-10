@@ -1,7 +1,7 @@
 import os
 import secrets
 from functools import wraps
-from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 from .config import Config
 from .repository import Repository
 from .seed import seed
@@ -9,6 +9,7 @@ from .services import decade_of
 from .services import (BusinessError,add_funds,admin_action,catalog,purchase,recommendations,submit_review,valid_stars)
 from .ai import answer
 from .biometrics import recognize,BiometricUnavailable
+from .image_search import save_cover,search_by_image
 
 def create_app(test_config=None):
     app=Flask(__name__)
@@ -219,6 +220,28 @@ def create_app(test_config=None):
                 if account['role'] != 'SU' and (account['status'] == 'suspended' or account['balance_cents'] < 0)]
         return render_template('admin.html',books=g.db['books'],held=held,
                                taboo_words=g.db['taboo_words'],audit=list(reversed(g.db['audit']))[:20])
+
+    @app.route('/search/image',methods=['GET','POST'])
+    def image_search():
+        results=None
+        if request.method=='POST':
+            f=request.files.get('picture')
+            results=search_by_image(g.db,f.read() if f else b'')
+        return render_template('image_search.html',results=results)
+
+    @app.post('/admin/book/<book_id>/cover')
+    @required('SU')
+    def upload_cover(book_id):
+        if not any(b['id']==book_id for b in g.db['books']):abort(404)
+        f=request.files.get('cover')
+        if not f or not f.filename:raise BusinessError('Choose a cover image.')
+        url=save_cover(f.read(),book_id)
+        admin_action(repo,g.user['id'],'set_cover',{'book_id':book_id,'cover_url':url})
+        flash('Cover updated. It can now be found with picture search.','success')
+        return redirect(url_for('book_details',book_id=book_id))
+
+    @app.get('/covers/<path:name>')
+    def cover_image(name):return send_from_directory(app.config['COVER_PATH'],name)
 
     @app.route('/voice')
     def voice():return render_template('voice.html')

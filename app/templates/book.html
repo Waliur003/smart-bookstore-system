@@ -18,6 +18,7 @@
       <p class="muted buy__note">This is a class project. Orders are simulated and nothing ships.</p>
     </div>
     <p><a href="{{ url_for('assistant') }}">Ask a bookseller about this book</a></p>
+    {% if current_user and current_user.role=='SU' %}<form class="inlineform" method="post" action="{{ url_for('upload_cover',book_id=book.id) }}" enctype="multipart/form-data"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><label class="field">Staff: upload a cover image<input type="file" name="cover" accept="image/*" required></label><button class="btn btn--line">Save cover</button></form>{% endif %}
   </div>
 </section>
 <section class="block reviews" id="reviews"><div class="reviews__side"><h2>Reader reviews</h2>

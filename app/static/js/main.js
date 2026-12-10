@@ -244,8 +244,11 @@
   const zone = $('[data-drop]');
   if (zone) {
     const file = $('input', zone), title = $('[data-drop-title]', zone), hint = $('[data-drop-hint]', zone), img = $('[data-drop-preview]', zone);
+    const firstTitle = title.textContent, firstHint = hint.textContent;
     const setup = () => {
-      const voice = $('[data-method]:checked').value === 'voice';
+      const method = $('[data-method]:checked');
+      if (!method) { title.textContent = firstTitle; hint.textContent = firstHint; img.hidden = true; return; }
+      const voice = method.value === 'voice';
       file.accept = voice ? 'audio/*' : 'image/*'; file.value = ''; img.hidden = true;
       title.textContent = voice ? 'Choose a voice clip' : 'Choose a photo of your face';
       hint.textContent = voice ? 'Use a short clip recorded just now.' : 'Use a photo taken just now, with one face in it.';

@@ -279,6 +279,13 @@ def admin_action(repo, staff_id, action, data):
                 a['balance_cents'] += deposit
             a['status']='active'
             target=a['id']
+        elif action=='set_cover':
+            b=next((x for x in db['books'] if x['id']==data.get('book_id')),None)
+            if not b: raise BusinessError('Book not found.')
+            url=str(data.get('cover_url',''))
+            if not url.startswith('/covers/'): raise BusinessError('Invalid cover image.')
+            b['cover_url']=url
+            target=b['id']
         else: raise BusinessError('Unknown admin action.')
         db['audit'].append({'id':uid(),'staff_id':staff_id,'action':action,'target':target,'created_at':now()})
         return target

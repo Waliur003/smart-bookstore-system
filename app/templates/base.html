@@ -20,6 +20,7 @@
     <form class="find" role="search" method="get" action="{{ url_for('index') }}" data-find>
       <input class="find__input" type="search" name="q" value="{{ q|default('') }}" placeholder="Title, author, category or year" aria-label="Search books" autocomplete="off" maxlength="120">
       <button class="find__mic" type="button" data-voice aria-label="Search by voice" hidden>{{ ui.icon('mic') }}</button>
+      <a class="find__mic find__pic" href="{{ url_for('image_search') }}" aria-label="Search by picture" title="Search by picture">{{ ui.icon('camera') }}</a>
       <button class="find__go" aria-label="Search">{{ ui.icon('search') }}</button>
       <div class="suggest" id="suggest" data-suggest role="listbox" aria-label="Suggested books" hidden></div>
     </form>
