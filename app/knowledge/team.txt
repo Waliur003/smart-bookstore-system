@@ -1,0 +1,1 @@
+The Smart Bookstore System project is developed by Team Y at City College of New York for CSC 322 Software Engineering. Team members: Sufyaan Mohammed, Muhaymen Dali, Syed Karim, Sazedur Khan, and Waliur Rahman Sun.

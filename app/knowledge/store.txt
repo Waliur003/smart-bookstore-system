@@ -1,0 +1,1 @@
+Smart Bookstore System (SBS) is a local academic bookstore for CSC 322 Software Engineering at City College of New York. Orders and balances are simulated. The store offers public-domain books, personalized recommendations and local Ollama assistance. No real payment or shipping takes place.
