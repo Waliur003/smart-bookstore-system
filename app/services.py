@@ -22,6 +22,22 @@ def require_account(db, account_id, allowed=('RC','VC'), active=True):
         raise BusinessError('Account suspended. Browsing only.')
     return account
 
+def add_funds(repo, account_id, amount):
+    amount = str(amount).strip()
+    if not re.fullmatch(r"[0-9]{1,5}(?:\.[0-9]{1,2})?", amount):
+        raise BusinessError('Enter a positive dollar amount with up to two decimal places.')
+    cents = int(Decimal(amount) * 100)
+    if cents < 1 or cents > 1000000:
+        raise BusinessError('Enter an amount between $0.01 and $10,000.00.')
+
+    def txn(db):
+        account = require_account(db, account_id)
+        account['balance_cents'] += cents
+        return cents
+
+    return repo.commit(txn)
+
+
 def discount(role, subtotal):
     if subtotal < 0:
         raise BusinessError('Invalid subtotal.')

@@ -6,6 +6,15 @@
 <div class="wallet__vip">{% if current_user.role=='VC' %}<h2>You are a VIP</h2><p>10% comes off every order at checkout.</p>{% else %}<h2>Your way to VIP</h2><p>Reach either one and 10% comes off every later order.</p>
 <label class="prog"><span>{{ n }} of 4 orders</span><progress max="4" value="{{ [n,4]|min }}"></progress></label>
 <label class="prog"><span>{{ spent|money }} spent (more than $200.00 needed)</span><progress max="20001" value="{{ [spent,20001]|min }}"></progress></label>{% endif %}</div></section>
+<section class="block">
+  <h2>Add funds</h2>
+  <p class="muted">Add simulated funds to your bookstore balance. No real payment is collected.</p>
+  <form class="inlineform" method="post" action="{{ url_for('deposit') }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <label class="field">Amount ($)<input type="number" name="amount" min="0.01" max="10000" step="0.01" required></label>
+    <button class="btn btn--buy">Add funds</button>
+  </form>
+</section>
 <section class="block"><h2>Orders</h2>{% for o in orders|reverse %}<details class="order" {% if loop.first %}open{% endif %}><summary><span><strong>{{ o.created_at[:10] }}</strong><span class="muted">Order {{ o.id }}</span></span><span class="order__t">{{ o.total_cents|money }}</span>{{ ui.icon('down') }}</summary>
 <div class="order__in">{% for l in o.lines %}{% set b = g.db['books']|selectattr('id','equalto',l.book_id)|first %}{% if b %}<a class="order__line" href="{{ url_for('book_details',book_id=b.id) }}">{{ ui.cover(b) }}<span><strong>{{ b.title }}</strong><span class="muted">{{ l.quantity }} at {{ l.unit_price_cents|money }}</span></span></a>{% endif %}{% endfor %}
 {% if o.fine_cents %}<p class="warn">A {{ o.fine_cents|money }} fine was charged because this order went over your balance.</p>{% endif %}{% if o.promoted_to_vip %}<p><span class="tag">This order made you a VIP</span></p>{% endif %}</div></details>

@@ -5,7 +5,7 @@ from flask import Flask, abort, flash, g, jsonify, redirect, render_template, re
 from .config import Config
 from .repository import Repository
 from .seed import seed
-from .services import (BusinessError,admin_action,catalog,purchase,recommendations,submit_review,valid_stars)
+from .services import (BusinessError,add_funds,admin_action,catalog,purchase,recommendations,submit_review,valid_stars)
 from .ai import answer
 from .biometrics import recognize,BiometricUnavailable
 
@@ -143,6 +143,17 @@ def create_app(test_config=None):
             session.pop('account_id', None)
             flash('A $1.00 fine was charged and your account was suspended. Contact store staff to reopen it.', 'error')
             return redirect(url_for('index'))
+        return redirect(url_for('account'))
+
+    @app.post('/account/add-funds')
+    @required('RC','VC')
+    def deposit():
+        try:
+            cents = add_funds(repo, g.user['id'], request.form.get('amount', ''))
+        except BusinessError as exc:
+            flash(str(exc), 'error')
+        else:
+            flash(f'Added {money(cents)} to your simulated balance.', 'success')
         return redirect(url_for('account'))
 
     @app.route('/account')
