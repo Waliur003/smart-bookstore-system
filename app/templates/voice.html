@@ -1,5 +1,31 @@
-{% extends 'base.html' %}{% import '_macros.html' as ui with context %}{% block title %}Voice search{% endblock %}
-{% block content %}<div class="wrap page voice"><h1>Voice search</h1><p class="lede">Say a title, an author or a subject and we will search for it.</p>
-<button class="mic" type="button" id="voice-start">{{ ui.icon('mic') }}<span class="sr">Start voice search</span></button>
-<p id="voice-status" role="status" class="voice__status">Press the microphone and speak. You can always type in the search box instead.</p>
-<p class="muted">Speech recognition depends on your browser, which may send audio to its maker’s speech service. It may not work offline, and buying by voice is not available in this prototype.</p></div>{% endblock %}
+{% extends 'base.html' %}{% import '_macros.html' as ui with context %}
+{% block title %}Voice accessibility{% endblock %}
+{% block content %}
+<div class="wrap page voice">
+  <h1>Voice accessibility</h1>
+  <p class="lede">Search for books, listen to their details, and manage your cart with spoken or typed commands.</p>
+  <button class="mic" type="button" id="voice-start">{{ ui.icon('mic') }}<span class="sr">Listen for a command</span></button>
+  <form id="voice-command-form" class="field">
+    <label for="voice-command">Type a command</label>
+    <input id="voice-command" type="text" maxlength="120" placeholder="Search Frankenstein" required>
+    <button class="btn" type="submit">Run command</button>
+  </form>
+  <p id="voice-status" role="status" class="voice__status">Try “search Frankenstein” or “show cart”.</p>
+  <button class="btn btn--line" type="button" id="voice-repeat">Read last response aloud</button>
+  <details>
+    <summary>Available commands</summary>
+    <ul>
+      <li>Search [title or author]</li>
+      <li>Book [result number] — read details</li>
+      <li>Add to cart — add the selected book</li>
+      <li>Show cart — read items and total</li>
+      <li>Confirm purchase — place the reviewed order</li>
+      <li>Cancel — cancel purchase confirmation</li>
+    </ul>
+  </details>
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <p class="muted">Voice recognition depends on your browser and may send audio to its speech service. Typed commands work without speech recognition. Purchases are simulated and require a customer account.</p>
+  <a href="{{ url_for('index') }}">Browse visually</a>
+  <a href="{{ url_for('cart') }}">Open cart</a>
+</div>
+{% endblock %}
