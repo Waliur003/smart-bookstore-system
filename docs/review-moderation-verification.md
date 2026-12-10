@@ -24,4 +24,4 @@ Run `python -m pytest -q` in the project's virtual environment and `git diff --c
 
 ## Outside UC-7
 
-Requirement 6 calls for denying sign-in after a negative-balance suspension and requiring a positive deposit for reopening. The current flow allows a suspended customer to sign in with restricted access and lets staff clear the balance to zero. Requirement 4 also describes staff finance answers, which the current assistant does not provide.
+Requirement 6 is handled separately from review moderation. A negative balance blocks sign-in until staff record a deposit that leaves a positive balance and reopen the account. Requirement 4 describes staff finance answers, which the current assistant does not provide.

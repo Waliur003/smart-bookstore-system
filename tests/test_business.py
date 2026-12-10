@@ -1,3 +1,5 @@
+from io import BytesIO
+
 import pytest
 from app import create_app
 from app.services import purchase,submit_review,discount,BusinessError,recommendations,admin_action,weighted_rating
@@ -23,12 +25,73 @@ def test_overspend_and_suspension(app):
     repo=app.extensions['sbs_repo']
     def lower(db):db['accounts'][0]['balance_cents']=100
     repo.commit(lower)
+    stock_before = repo.read('books')[0]['stock']
     order=purchase(repo,'rc1',{'b1':1})
     assert order['fine_cents']==100
+    assert order['status'] == 'completed'
+    assert repo.read('books')[0]['stock'] == stock_before - 1
     a=repo.read('accounts')[0]
     assert a['balance_cents']==100-1599-100
     assert a['status']=='suspended'
     with pytest.raises(BusinessError):purchase(repo,'rc1',{'b2':1})
+    assert repo.read('orders') == [order]
+
+
+@pytest.mark.parametrize(('account_id', 'total'), [('rc1', 1599), ('vip1', 1439)])
+def test_exact_balance_has_no_fine_or_suspension(client, app, account_id, total):
+    repo = app.extensions['sbs_repo']
+
+    def set_balance(db):
+        account = next(a for a in db['accounts'] if a['id'] == account_id)
+        account['balance_cents'] = total
+
+    repo.commit(set_balance)
+    order = purchase(repo, account_id, {'b1': 1})
+    assert order['total_cents'] == total
+    assert order['fine_cents'] == 0
+    account = next(a for a in repo.read('accounts') if a['id'] == account_id)
+    assert (account['balance_cents'], account['status']) == (0, 'active')
+    assert login(client, account_id).location == '/'
+
+
+def test_overspending_checkout_blocks_existing_sessions_and_login(client, app):
+    repo = app.extensions['sbs_repo']
+
+    def lower(db):
+        db['accounts'][0]['balance_cents'] = 100
+
+    repo.commit(lower)
+    other_session = app.test_client()
+    login(other_session)
+    login(client)
+    client.post('/cart/add/b1', data={'_csrf': csrf(client)})
+    response = client.post('/checkout', data={'_csrf': csrf(client)}, follow_redirects=True)
+    assert b'Purchase completed' in response.data
+    assert b'A $1.00 fine was charged and your account was suspended.' in response.data
+    for browser in (client, other_session):
+        assert browser.get('/account').location == '/login'
+        with browser.session_transaction() as session:
+            assert 'account_id' not in session
+
+    assert login(client).location == '/login'
+    assert b'Sign-in denied because your balance is negative.' in client.get('/login').data
+
+
+def test_biometric_login_denies_negative_balance(client, app, monkeypatch):
+    repo = app.extensions['sbs_repo']
+
+    def suspend(db):
+        db['accounts'][0].update(balance_cents=-1, status='suspended')
+
+    repo.commit(suspend)
+    monkeypatch.setattr('app.recognize', lambda method, sample, accounts: 'rc1')
+    client.get('/login')
+    response = client.post('/login', data={
+        '_csrf': csrf(client), 'method': 'voice', 'sample': (BytesIO(b'sample'), 'voice.wav'),
+    }, follow_redirects=True)
+    assert b'Sign-in denied because your balance is negative.' in response.data
+    with client.session_transaction() as session:
+        assert 'account_id' not in session
 
 def test_vip_threshold_is_strict(app):
     repo=app.extensions['sbs_repo']
@@ -290,14 +353,63 @@ def test_startup_migrates_legacy_warning_counts_once(app):
     create_app(app.config)
     assert repo.read('accounts')[0]['offense_count'] == 2
 
-def test_admin_reinstatement_and_audit(app):
-    repo=app.extensions['sbs_repo']
-    def change(db): db['accounts'][0].update(status='suspended',balance_cents=-100)
-    repo.commit(change)
-    with pytest.raises(BusinessError):admin_action(repo,'su1','reinstate',{'account_id':'rc1'})
-    admin_action(repo,'su1','reinstate',{'account_id':'rc1','resolve_negative':True})
-    assert repo.read('accounts')[0]['balance_cents']==0
-    assert repo.read('audit')[-1]['staff_id']=='su1'
+@pytest.mark.parametrize('deposit', [None, -1, 0, 99, 100, True, 101.5, '101.5'])
+def test_invalid_reinstatement_deposits_leave_account_unchanged(app, deposit):
+    repo = app.extensions['sbs_repo']
+
+    def suspend(db):
+        db['accounts'][0].update(status='suspended', balance_cents=-100)
+
+    repo.commit(suspend)
+    before = repo.read()
+    with pytest.raises(BusinessError, match='deposit'):
+        admin_action(repo, 'su1', 'reinstate', {'account_id': 'rc1', 'deposit_cents': deposit})
+    assert repo.read() == before
+
+
+def test_staff_can_record_deposit_and_reinstate_customer(client, app):
+    repo = app.extensions['sbs_repo']
+
+    def suspend(db):
+        db['accounts'][0].update(status='suspended', balance_cents=-100, offense_count=1)
+
+    repo.commit(suspend)
+    login(client, 'vip1')
+    data = {'action': 'reinstate', 'account_id': 'rc1', 'deposit_cents': '101'}
+    assert client.post('/admin', data={**data, '_csrf': csrf(client)}).status_code == 403
+
+    login(client, 'su1')
+    assert b'Deposit at least $1.01' in client.get('/admin').data
+    response = client.post('/admin', data={**data, '_csrf': csrf(client)}, follow_redirects=True)
+    assert b'Administrative change saved and audited.' in response.data
+    account = repo.read('accounts')[0]
+    assert (account['balance_cents'], account['status'], account['offense_count']) == (1, 'active', 1)
+    audit = repo.read('audit')[-1]
+    assert (audit['action'], audit['staff_id'], audit['target']) == ('reinstate', 'su1', 'rc1')
+
+    customer = app.test_client()
+    assert login(customer).location == '/'
+    assert customer.get('/account').status_code == 200
+
+
+@pytest.mark.parametrize(('saved_text', 'should_refresh'), [
+    ('An overspending order completes with a $1 fine, then a negative balance suspends purchasing.', True),
+    ('Local balance policy for this store.', False),
+])
+def test_startup_refreshes_only_the_old_builtin_balance_policy(app, saved_text, should_refresh):
+    repo = app.extensions['sbs_repo']
+
+    def set_policy(db):
+        policy = next(p for p in db['policies'] if p['id'] == 'balance')
+        policy['text'] = saved_text
+
+    repo.commit(set_policy)
+    create_app(app.config)
+    policy = next(p for p in repo.read('policies') if p['id'] == 'balance')
+    if should_refresh:
+        assert 'negative balance blocks sign-in' in policy['text']
+    else:
+        assert policy['text'] == saved_text
 
 def test_csrf_rejection(client):
     assert client.post('/login',data={'method':'demo','account_id':'rc1'}).status_code==400

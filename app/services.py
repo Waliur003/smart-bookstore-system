@@ -16,6 +16,8 @@ def require_account(db, account_id, allowed=('RC','VC'), active=True):
     account = next((a for a in db['accounts'] if a['id']==account_id), None)
     if not account or account['role'] not in allowed:
         raise BusinessError('Not authorized for this action.')
+    if active and account['balance_cents'] < 0:
+        raise BusinessError('Account suspended due to a negative balance. Contact store staff.')
     if active and account['status'] != 'active':
         raise BusinessError('Account suspended. Browsing only.')
     return account
@@ -186,9 +188,15 @@ def admin_action(repo, staff_id, action, data):
             a=next((x for x in db['accounts'] if x['id']==data.get('account_id')),None)
             if not a or a['role']=='SU': raise BusinessError('Customer not found.')
             if a['balance_cents']<0:
-                if not data.get('resolve_negative'): raise BusinessError('Resolve negative balance explicitly.')
-                # Demo policy: staff explicitly resets outstanding negative balance to zero.
-                a['balance_cents']=0
+                deposit = data.get('deposit_cents')
+                if isinstance(deposit, str):
+                    try:
+                        deposit = int(deposit)
+                    except ValueError:
+                        raise BusinessError('Enter the deposit in whole cents.')
+                if type(deposit) is not int or deposit <= -a['balance_cents']:
+                    raise BusinessError('The deposit must leave a positive balance.')
+                a['balance_cents'] += deposit
             a['status']='active'
             target=a['id']
         else: raise BusinessError('Unknown admin action.')
