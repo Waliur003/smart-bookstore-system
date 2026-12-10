@@ -267,3 +267,14 @@ These documents define the expected behavior and proposed system design.
 Design and implementation planning stage.
 
 The SRS and Phase II Design Report define the system requirements and proposed architecture. Full backend implementation, integration, and testing remain to be completed.
+
+
+## Additional demo features (manual-merge patch)
+
+- Staff dashboard → Blocked words: view the 100 most recent blocked reviews, staff-only censored preview, match count, customer, and book. Existing older blocked entries do not contain text.
+- Expand the catalog once with `python scripts/expand_catalog.py` (adds 30 curated public-domain titles, safely rerunnable). These are fictional demo prices and stocks; custom photo covers are optional.
+- RC and VIP customers receive different membership answers from the AI assistant without exposing other customers' records.
+- Optional local voice mode: `pip install -r requirements-speech.txt`, `sudo apt install espeak-ng`, `export LOCAL_SPEECH=1`, then restart Flask. Transcription uses faster-whisper; the model may download on first use, after which it runs locally. Voice mode continues to work through typed commands without the optional dependencies.
+- Face login design rationale for your presentation: `docs/why-not-yolo-demo.md` and `docs/biometric-matching.md`.
+
+Run focused tests with `pytest -q tests/test_pending_fixes.py`.

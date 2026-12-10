@@ -174,7 +174,7 @@ def submit_review(repo, account_id, book_id, stars, comment):
                     acc['role'] = 'RC'
                     demoted = True
         entry={'id':uid(),'account_id':account_id,'book_id':book_id,'stars':stars,
-               'comment':'' if blocked else censored, 'blocked':blocked,'taboo_count':matches,'created_at':now()}
+               'comment':'' if blocked else censored, 'staff_preview':censored if blocked else '', 'blocked':blocked,'taboo_count':matches,'created_at':now()}
         db['reviews'].append(entry)
         book['rating'],book['order_flag']=weighted_rating(db,book_id)
         return {
