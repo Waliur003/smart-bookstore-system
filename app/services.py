@@ -268,7 +268,28 @@ def deposit_cents(value, invalid):
         raise BusinessError(invalid)
     return value
 
+def dollar_amount_cents(value):
+    """Convert a decimal dollar form value to exact integer cents."""
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,9}(?:\.[0-9]{1,2})?", value.strip()):
+        raise BusinessError('Enter a dollar amount with up to two decimal places.')
+    return int(Decimal(value.strip()) * 100)
+
+
 def admin_action(repo, staff_id, action, data):
+    data = dict(data)
+    money_fields = {
+        'add_book': ('price_dollars', 'price_cents'),
+        'edit_book': ('price_dollars', 'price_cents'),
+        'reinstate': ('deposit_dollars', 'deposit_cents'),
+        'add_funds': ('amount_dollars', 'amount_cents'),
+    }
+    if action in money_fields:
+        dollars_field, cents_field = money_fields[action]
+        if dollars_field in data:
+            cents = dollar_amount_cents(data[dollars_field])
+            if action in ('reinstate', 'add_funds') and not 1 <= cents <= MAX_DEPOSIT_CENTS:
+                raise BusinessError('Enter an amount between $0.01 and $10,000.00.')
+            data[cents_field] = cents
     def txn(db):
         require_account(db,staff_id,('SU',))
         amount = warnings_removed = None

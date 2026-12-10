@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% import '_macros.html' as ui with context %}{% block title %}Staff dashboard{% endblock %}
 {% block content %}{% set low = books|selectattr('stock','le',5)|list %}
 <div class="wrap page admin"><div class="admin__head"><div><h1>Staff dashboard</h1><p class="lede">{{ books|length }} books listed, {{ low|length }} low on stock, {{ held|length }} suspended account{{ '' if held|length==1 else 's' }}.</p></div><div class="admin__acts"><button class="btn btn--line" type="button" data-open="add-staff">Add staff account</button><button class="btn btn--buy" type="button" data-open="add-book">Add a book</button></div></div>
-<div class="tabs" role="tablist" aria-label="Dashboard sections" data-tabs><button role="tab" type="button" id="t-inv" aria-controls="p-inv" aria-selected="true">Inventory</button><button role="tab" type="button" id="t-acc" aria-controls="p-acc" aria-selected="false" tabindex="-1">Accounts{% if held %} ({{ held|length }}){% endif %}</button><button role="tab" type="button" id="t-mod" aria-controls="p-mod" aria-selected="false" tabindex="-1">Blocked words</button><button role="tab" type="button" id="t-log" aria-controls="p-log" aria-selected="false" tabindex="-1">Activity log</button></div>
+<div class="tabs" role="tablist" aria-label="Dashboard sections" data-tabs><button role="tab" type="button" id="t-inv" aria-controls="p-inv" aria-selected="true">Inventory</button><button role="tab" type="button" id="t-acc" aria-controls="p-acc" aria-selected="false" tabindex="-1">Accounts{% if held %} ({{ held|length }}){% endif %}</button><button role="tab" type="button" id="t-mod" aria-controls="p-mod" aria-selected="false" tabindex="-1">Moderation{% if blocked_reviews %} ({{ blocked_reviews|length }}){% endif %}</button><button role="tab" type="button" id="t-log" aria-controls="p-log" aria-selected="false" tabindex="-1">Activity log</button></div>
 <section class="panel" id="p-inv" role="tabpanel" aria-labelledby="t-inv">
 {% for flag, label in [('no-order', 'No-order list'), ('to-order', 'To-order list')] %}
 <details>
@@ -16,10 +16,10 @@
   {% else %}<p>No books on this list.</p>{% endif %}
 </details>
 {% endfor %}
-<div class="scroll"><table class="inv"><thead><tr><th>Book</th><th>Category</th><th>Rating</th><th>Sold</th><th>Year</th><th>Price in cents</th><th>Stock</th><th><span class="sr">Save</span></th></tr></thead><tbody>
+<div class="scroll"><table class="inv"><thead><tr><th>Book</th><th>Category</th><th>Rating</th><th>Sold</th><th>Year</th><th>Price ($)</th><th>Stock</th><th><span class="sr">Save</span></th></tr></thead><tbody>
 {% for b in books %}<tr><td><a class="inv__b" href="{{ url_for('book_details',book_id=b.id) }}">{{ ui.cover(b) }}<span><strong>{{ b.title }}</strong><span class="muted">{{ b.author }}</span></span></a></td><td>{{ b.genre }}</td><td class="inv__r">{{ ui.stars(b.rating) }}</td><td>{{ b.sold }}</td>
 <td><input form="e-{{ b.id }}" type="number" min="1000" max="2100" name="published_year" value="{{ b.published_year or '' }}" aria-label="Year {{ b.title }} was published"></td>
-<td><input form="e-{{ b.id }}" type="number" min="0" name="price_cents" value="{{ b.price_cents }}" aria-label="Price of {{ b.title }} in cents"></td><td><input form="e-{{ b.id }}" type="number" min="0" name="stock" value="{{ b.stock }}" aria-label="Stock of {{ b.title }}" {% if b.stock<=5 %}class="is-low"{% endif %}></td>
+<td><input form="e-{{ b.id }}" type="number" min="0" name="price_dollars" step="0.01" value="{{ '%.2f'|format(b.price_cents / 100) }}" aria-label="Price of {{ b.title }} in dollars"></td><td><input form="e-{{ b.id }}" type="number" min="0" name="stock" value="{{ b.stock }}" aria-label="Stock of {{ b.title }}" {% if b.stock<=5 %}class="is-low"{% endif %}></td>
 <td><form id="e-{{ b.id }}" method="post" data-dirty><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="edit_book"><input type="hidden" name="book_id" value="{{ b.id }}"><button class="btn btn--line" aria-label="Save {{ b.title }}">Save</button></form></td></tr>{% endfor %}</tbody></table></div></section>
 <section class="panel" id="p-acc" role="tabpanel" aria-labelledby="t-acc">
   {% for a in held %}
@@ -29,8 +29,8 @@
     <input type="hidden" name="account_id" value="{{ a.id }}">
     <p><strong>{{ a.name }}</strong><br><span class="muted">Balance {{ a.balance_cents|money }}, {{ a.offense_count }} warning{{ '' if a.offense_count==1 else 's' }}</span></p>
     {% if a.balance_cents < 0 %}
-    <label class="field">Deposit in cents
-      <input type="number" name="deposit_cents" min="{{ 1 - a.balance_cents }}" step="1" required>
+    <label class="field">Deposit ($)
+      <input type="number" name="deposit_dollars" min="{{ '%.2f'|format((1 - a.balance_cents) / 100) }}" max="10000" step="0.01" required>
       <span class="muted">Deposit at least {{ (1 - a.balance_cents)|money }} to leave a positive balance.</span>
     </label>
     {% endif %}
@@ -58,8 +58,8 @@
     <input type="hidden" name="action" value="add_funds">
     <input type="hidden" name="account_id" value="{{ a.id }}">
     {{ who }}
-    <label class="field">Amount in cents
-      <input type="number" name="amount_cents" min="1" max="1000000" step="1" required aria-label="Amount to add for {{ a.name }}, in cents">
+    <label class="field">Amount ($)
+      <input type="number" name="amount_dollars" min="0.01" max="10000" step="0.01" required aria-label="Amount to add for {{ a.name }}, in dollars">
     </label>
     <button class="btn btn--line">Add funds</button>
   </form>
@@ -73,11 +73,11 @@
 </section>
 <section class="panel" id="p-mod" role="tabpanel" aria-labelledby="t-mod"><p>Reviews have these words starred out. A review with more than three of them is blocked.</p><div class="words">{% for w in taboo_words %}<form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="remove_taboo"><input type="hidden" name="word" value="{{ w }}"><span>{{ w }}</span><button aria-label="Remove {{ w }}">{{ ui.icon('close') }}</button></form>{% else %}<p class="muted">No blocked words.</p>{% endfor %}</div>
 <form class="inlineform" method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="add_taboo"><label class="field">New word<input name="word" required maxlength="60"></label><button class="btn">Add word</button></form>
-  <h2 class="panel__h">Blocked reviews ({{ blocked_reviews|length }})</h2>
+  <h2 class="panel__h" id="blocked-reviews">Blocked reviews ({{ blocked_reviews|length }})</h2>
   <p class="muted">Staff-only moderation history. A censored staff preview is stored for new blocked reviews; older blocked reviews may have no saved text. Showing up to 100 newest entries.</p>
   {% for item in blocked_reviews %}
   <article class="held">
-    <p><strong>{{ item.book }}</strong> — {{ item.customer }}</p>
+    <p><strong><a href="{{ url_for('book_details', book_id=item.review.book_id) }}">{{ item.book }}</a></strong> — {{ item.customer }}</p>
     <p class="muted">{{ item.review.created_at[:19]|replace('T',' ') }} UTC · {{ item.review.taboo_count }} prohibited word matches · {{ item.review.stars if item.review.stars is not none else 'No star rating' }}{% if item.review.stars is not none %} stars{% endif %}</p>
     {% if item.review.staff_preview %}<p class="preserve">{{ item.review.staff_preview }}</p>{% else %}<p class="muted">Text not retained in an older blocked entry.</p>{% endif %}
   </article>
@@ -87,7 +87,7 @@
 <dialog class="modal" id="add-book" aria-labelledby="add-h"><form class="stack" method="post"><div class="drawer__head"><h2 id="add-h">Add a book</h2><button type="button" data-close aria-label="Close">{{ ui.icon('close') }}</button></div><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="add_book">
 <label class="field">Title<input name="title" required maxlength="150"></label><label class="field">Author<input name="author" required maxlength="150"></label><label class="field">Category<input name="genre" required maxlength="80" list="genres"></label><datalist id="genres">{% for n in books|map(attribute='genre')|unique|sort %}<option value="{{ n }}"></option>{% endfor %}</datalist>
 <label class="field">Year first published (optional)<input type="number" name="published_year" min="1000" max="2100" placeholder="1847"></label>
-<div class="two"><label class="field">Price in cents<input type="number" min="1" name="price_cents" required></label><label class="field">Stock<input type="number" min="0" name="stock" required></label></div><label class="field">Description<textarea name="description" rows="3" maxlength="1000"></textarea></label><button class="btn btn--buy btn--big">Add book</button></form></dialog><dialog class="modal" id="add-staff" aria-labelledby="staff-h"><form class="stack" method="post" action="{{ url_for('add_staff') }}" enctype="multipart/form-data"><div class="drawer__head"><h2 id="staff-h">Add a staff account</h2><button type="button" data-close aria-label="Close">{{ ui.icon('close') }}</button></div><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+<div class="two"><label class="field">Price ($)<input type="number" min="0.01" step="0.01" name="price_dollars" required></label><label class="field">Stock<input type="number" min="0" name="stock" required></label></div><label class="field">Description<textarea name="description" rows="3" maxlength="1000"></textarea></label><button class="btn btn--buy btn--big">Add book</button></form></dialog><dialog class="modal" id="add-staff" aria-labelledby="staff-h"><form class="stack" method="post" action="{{ url_for('add_staff') }}" enctype="multipart/form-data"><div class="drawer__head"><h2 id="staff-h">Add a staff account</h2><button type="button" data-close aria-label="Close">{{ ui.icon('close') }}</button></div><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
 <p class="muted">The new staff member needs to be here with you. Capture <strong>their</strong> face or voice, not yours: it is how they will sign in.</p>
 <label class="field">Their name<input name="name" required maxlength="80" autocomplete="off"></label>
 {{ ui.capture(demo, 'face', 'staff') }}

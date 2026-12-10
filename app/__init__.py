@@ -193,6 +193,8 @@ def create_app(test_config=None):
         receipt=purchase(repo,g.user['id'],session.get('cart',{}))
         session['cart']={}
         flash('Purchase completed. Order '+receipt['id'],'success')
+        if receipt.get('promoted_to_vip'):
+            flash('Congratulations! You are now a VIP customer. Enjoy 10% off future orders.', 'success')
         if receipt['fine_cents']:
             session.pop('account_id', None)
             flash('A $1.00 fine was charged and your account was suspended. Contact store staff to reopen it.', 'error')
