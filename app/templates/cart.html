@@ -12,8 +12,10 @@
   <dl><div><dt>Subtotal</dt><dd>{{ subtotal|money }}</dd></div>{% if subtotal!=total %}<div class="sum__save"><dt>VIP discount, 10%</dt><dd>−{{ (subtotal-total)|money }}</dd></div>{% endif %}<div class="sum__total"><dt>Total</dt><dd>{{ total|money }}</dd></div></dl>
   {% if current_user and current_user.role in ['RC','VC'] and current_user.status=='active' %}
     {% set left = current_user.balance_cents-total %}
-    {% if left<0 %}<p class="warn">Your balance is {{ current_user.balance_cents|money }}, which does not cover this order. If you place it, a $1.00 fine is added and your account is suspended.</p>{% else %}<p class="muted">Paid from your balance. You will have {{ left|money }} left.</p>{% endif %}
-    <form method="post" action="{{ url_for('checkout') }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn btn--buy btn--big btn--wide">Place order</button></form><p class="muted">Simulated purchase. No real payment is taken.</p>
+    {% if left<0 %}<div class="warn" role="alert" data-overspend><p><strong>This order costs more than your balance of {{ current_user.balance_cents|money }}.</strong></p>
+      <p>It will still go through, but a {{ 100|money }} fine is added and your balance drops to −{{ (100-left)|money }}. Your account is then suspended: you are signed out and cannot sign in until store staff add funds.</p>
+      <p>To avoid this, add funds on <a href="{{ url_for('account') }}">your account page</a> first.</p></div>{% else %}<p class="muted">Paid from your balance. You will have {{ left|money }} left.</p>{% endif %}
+    <form method="post" action="{{ url_for('checkout') }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn btn--buy btn--big btn--wide">{{ 'Place order anyway' if left<0 else 'Place order' }}</button></form><p class="muted">Simulated purchase. No real payment is taken.</p>
   {% elif current_user and current_user.role=='SU' %}<p class="muted">Staff accounts cannot place orders.</p>
   {% elif current_user %}<p class="warn">Your account is suspended, so you cannot place orders.</p>
   {% else %}<p class="muted">Sign in with a customer account to place this order.</p><a class="btn btn--buy btn--big btn--wide" href="{{ url_for('login') }}">Sign in</a>{% endif %}</aside></div>

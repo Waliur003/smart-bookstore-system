@@ -80,3 +80,23 @@
 <p class="card__price"><strong>{{ book.price_cents|money }}</strong> {{ stock(book) }}</p>
 {% if can_order(book) %}{{ add_button(book,'btn btn--line btn--wide') }}{% endif %}</div></article>
 {%- endmacro %}
+
+{# Live face or voice capture for sign-in, sign-up and new staff accounts. The script fills the
+   file input named "sample", so the form posts exactly as a file upload would. Choosing a file
+   by hand is offered only in demo mode. #}
+{% macro capture(demo=false, kind='face', prefix='cap') -%}
+<div class="capture" data-capture>
+  <fieldset class="seg"><legend class="sr">Face or voice</legend><input class="sr" type="radio" id="{{ prefix }}-face" name="method" value="face" {% if kind!='voice' %}checked{% endif %} data-capture-method><label for="{{ prefix }}-face">{{ icon('user') }} Face</label><input class="sr" type="radio" id="{{ prefix }}-voice" name="method" value="voice" {% if kind=='voice' %}checked{% endif %} data-capture-method><label for="{{ prefix }}-voice">{{ icon('mic') }} Voice</label></fieldset>
+  <div class="capture__stage" data-js hidden>
+    <video class="capture__video" data-capture-video playsinline muted hidden></video>
+    <img class="capture__shot" data-capture-shot alt="The photo you took" hidden>
+    <div class="capture__mic" data-capture-meter hidden>{{ icon('mic') }}<span data-capture-count aria-hidden="true"></span></div>
+    <audio class="capture__clip" data-capture-clip controls hidden></audio>
+    <p class="capture__msg" data-capture-msg role="status"></p>
+  </div>
+  <div class="capture__act" data-js hidden><button type="button" class="btn btn--line" data-capture-start>Turn on camera</button><button type="button" class="btn" data-capture-take hidden>Take photo</button><button type="button" class="btn btn--quiet" data-capture-retake hidden>Retake</button></div>
+  {% if demo %}<label class="field capture__upload">Or upload a file (demo mode only)<input type="file" name="sample" accept="image/*" data-capture-file></label>
+  {% else %}<input type="file" name="sample" data-capture-file hidden tabindex="-1" aria-hidden="true">
+  <noscript><p class="warn">Turn on JavaScript to use your camera or microphone.</p></noscript>{% endif %}
+</div>
+{%- endmacro %}

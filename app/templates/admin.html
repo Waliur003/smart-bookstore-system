@@ -1,6 +1,6 @@
 {% extends 'base.html' %}{% import '_macros.html' as ui with context %}{% block title %}Staff dashboard{% endblock %}
 {% block content %}{% set low = books|selectattr('stock','le',5)|list %}
-<div class="wrap page admin"><div class="admin__head"><div><h1>Staff dashboard</h1><p class="lede">{{ books|length }} books listed, {{ low|length }} low on stock, {{ held|length }} suspended account{{ '' if held|length==1 else 's' }}.</p></div><button class="btn btn--buy" type="button" data-open="add-book">Add a book</button></div>
+<div class="wrap page admin"><div class="admin__head"><div><h1>Staff dashboard</h1><p class="lede">{{ books|length }} books listed, {{ low|length }} low on stock, {{ held|length }} suspended account{{ '' if held|length==1 else 's' }}.</p></div><div class="admin__acts"><button class="btn btn--line" type="button" data-open="add-staff">Add staff account</button><button class="btn btn--buy" type="button" data-open="add-book">Add a book</button></div></div>
 <div class="tabs" role="tablist" aria-label="Dashboard sections" data-tabs><button role="tab" type="button" id="t-inv" aria-controls="p-inv" aria-selected="true">Inventory</button><button role="tab" type="button" id="t-acc" aria-controls="p-acc" aria-selected="false" tabindex="-1">Accounts{% if held %} ({{ held|length }}){% endif %}</button><button role="tab" type="button" id="t-mod" aria-controls="p-mod" aria-selected="false" tabindex="-1">Blocked words</button><button role="tab" type="button" id="t-log" aria-controls="p-log" aria-selected="false" tabindex="-1">Activity log</button></div>
 <section class="panel" id="p-inv" role="tabpanel" aria-labelledby="t-inv">
 {% for flag, label in [('no-order', 'No-order list'), ('to-order', 'To-order list')] %}
@@ -34,14 +34,51 @@
       <span class="muted">Deposit at least {{ (1 - a.balance_cents)|money }} to leave a positive balance.</span>
     </label>
     {% endif %}
+    {% if a.offense_count > 0 %}
+    <fieldset class="choice">
+      <legend>Remove warnings. Three warnings suspend an account.</legend>
+      {% for n in [1, 2] %}{% set after = [a.offense_count - n, 0]|max %}{% set more = [3 - after, 1]|max %}
+      <label class="check"><input type="radio" name="warnings_removed" value="{{ n }}" required>
+        <span>Remove {{ n }} warning{{ 's' if n > 1 }}: {{ a.offense_count }} → {{ after }}<br><span class="muted">{{ ['One', 'Two', 'Three'][more - 1] }} more blocked comment{{ 's' if more > 1 }} would suspend them again.</span></span></label>
+      {% endfor %}
+    </fieldset>
+    {% endif %}
     <button class="btn">Reinstate account</button>
   </form>
   {% else %}<div class="empty"><h3>No suspended accounts</h3><p>Accounts that need reinstating will appear here.</p></div>{% endfor %}
+  <h2 class="panel__h">Customer balances</h2>
+  <p class="muted">New customers start at {{ 0|money }}. Record money a customer gives the store here.</p>
+  {% for a in customers %}
+  {% set who %}<p><strong>{{ a.name }}</strong><br><span class="muted">{{ {'RC':'Customer','VC':'VIP customer'}[a.role] }}{% if a.status!='active' %}, suspended{% endif %}. Balance {{ a.balance_cents|money }}</span></p>{% endset %}
+  {% if a.balance_cents < 0 %}
+  <div class="held">{{ who }}<p class="muted">Negative balance. Record the deposit with Reinstate above.</p></div>
+  {% else %}
+  <form class="held" method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="action" value="add_funds">
+    <input type="hidden" name="account_id" value="{{ a.id }}">
+    {{ who }}
+    <label class="field">Amount in cents
+      <input type="number" name="amount_cents" min="1" max="1000000" step="1" required aria-label="Amount to add for {{ a.name }}, in cents">
+    </label>
+    <button class="btn btn--line">Add funds</button>
+  </form>
+  {% endif %}
+  {% endfor %}
+  <h2 class="panel__h">Staff accounts</h2>
+  <p class="muted">Each staff member signs in with their own face or voice. Use Add staff account to create one.</p>
+  {% for a in staff %}
+  <div class="held"><p><strong>{{ a.name }}</strong>{% if a.id == current_user.id %} (you){% endif %}<br><span class="muted">{% if a.enrolled.face %}Signs in with their face{% elif a.enrolled.voice %}Signs in with their voice{% elif a.id in seed_ids %}Built-in demo account{% else %}No face or voice enrolled{% endif %}</span></p></div>
+  {% endfor %}
 </section>
 <section class="panel" id="p-mod" role="tabpanel" aria-labelledby="t-mod"><p>Reviews have these words starred out. A review with more than three of them is blocked.</p><div class="words">{% for w in taboo_words %}<form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="remove_taboo"><input type="hidden" name="word" value="{{ w }}"><span>{{ w }}</span><button aria-label="Remove {{ w }}">{{ ui.icon('close') }}</button></form>{% else %}<p class="muted">No blocked words.</p>{% endfor %}</div>
 <form class="inlineform" method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="add_taboo"><label class="field">New word<input name="word" required maxlength="60"></label><button class="btn">Add word</button></form></section>
-<section class="panel" id="p-log" role="tabpanel" aria-labelledby="t-log">{% for e in audit %}<div class="log"><span>{{ {'add_book':'Added a book','edit_book':'Edited a book','add_taboo':'Blocked a word','remove_taboo':'Unblocked a word','reinstate':'Reinstated an account','set_cover':'Changed a cover'}.get(e.action,e.action) }}: {{ e.target }}</span><span class="muted">{{ e.staff_id }}, {{ e.created_at[:19]|replace('T',' ') }} UTC</span></div>{% else %}<div class="empty"><h3>No activity yet</h3><p>Changes made by staff are recorded here.</p></div>{% endfor %}</section></div>
+<section class="panel" id="p-log" role="tabpanel" aria-labelledby="t-log">{% for e in audit %}<div class="log"><span>{{ {'add_book':'Added a book','edit_book':'Edited a book','add_taboo':'Blocked a word','remove_taboo':'Unblocked a word','reinstate':'Reinstated an account','set_cover':'Changed a cover','register':'New customer signed up','add_funds':'Added funds','create_staff':'Added a staff account'}.get(e.action,e.action) }}: {{ e.target }}{% set notes = [] %}{% if e.amount_cents %}{% set _ = notes.append((e.amount_cents|money) ~ (' deposited' if e.action=='reinstate' else '')) %}{% endif %}{% if e.warnings_removed %}{% set _ = notes.append(e.warnings_removed ~ ' warning' ~ ('s' if e.warnings_removed > 1 else '') ~ ' removed') %}{% endif %}{% if notes %} ({{ notes|join(', ') }}){% endif %}</span><span class="muted">{% if e.staff_id %}{{ e.staff_id }}, {% endif %}{{ e.created_at[:19]|replace('T',' ') }} UTC</span></div>{% else %}<div class="empty"><h3>No activity yet</h3><p>Changes made by staff are recorded here.</p></div>{% endfor %}</section></div>
 <dialog class="modal" id="add-book" aria-labelledby="add-h"><form class="stack" method="post"><div class="drawer__head"><h2 id="add-h">Add a book</h2><button type="button" data-close aria-label="Close">{{ ui.icon('close') }}</button></div><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="add_book">
 <label class="field">Title<input name="title" required maxlength="150"></label><label class="field">Author<input name="author" required maxlength="150"></label><label class="field">Category<input name="genre" required maxlength="80" list="genres"></label><datalist id="genres">{% for n in books|map(attribute='genre')|unique|sort %}<option value="{{ n }}"></option>{% endfor %}</datalist>
 <label class="field">Year first published (optional)<input type="number" name="published_year" min="1000" max="2100" placeholder="1847"></label>
-<div class="two"><label class="field">Price in cents<input type="number" min="1" name="price_cents" required></label><label class="field">Stock<input type="number" min="0" name="stock" required></label></div><label class="field">Description<textarea name="description" rows="3" maxlength="1000"></textarea></label><button class="btn btn--buy btn--big">Add book</button></form></dialog>{% endblock %}
+<div class="two"><label class="field">Price in cents<input type="number" min="1" name="price_cents" required></label><label class="field">Stock<input type="number" min="0" name="stock" required></label></div><label class="field">Description<textarea name="description" rows="3" maxlength="1000"></textarea></label><button class="btn btn--buy btn--big">Add book</button></form></dialog><dialog class="modal" id="add-staff" aria-labelledby="staff-h"><form class="stack" method="post" action="{{ url_for('add_staff') }}" enctype="multipart/form-data"><div class="drawer__head"><h2 id="staff-h">Add a staff account</h2><button type="button" data-close aria-label="Close">{{ ui.icon('close') }}</button></div><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+<p class="muted">The new staff member needs to be here with you. Capture <strong>their</strong> face or voice, not yours: it is how they will sign in.</p>
+<label class="field">Their name<input name="name" required maxlength="80" autocomplete="off"></label>
+{{ ui.capture(demo, 'face', 'staff') }}
+<button class="btn btn--buy btn--big">Create staff account</button></form></dialog>{% endblock %}

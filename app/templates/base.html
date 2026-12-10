@@ -46,7 +46,6 @@
     <a href="{{ url_for('voice') }}" {% if request.path=='/voice' %}aria-current="page"{% endif %}>Voice search</a>
   </div></nav>
 </header>
-{% if current_user and current_user.status!='active' %}<div class="notice"><div class="wrap">Your account is suspended. You can browse, but a staff member needs to reinstate it before you can buy or review.</div></div>{% endif %}
 <main id="main">{% block content %}{% endblock %}</main>
 <footer class="foot"><div class="wrap foot__grid">
   <div class="foot__about"><p class="foot__name">Smart Bookstore</p><p>A CSC 322 project by Team Y at the City College of New York. Purchases are simulated: no money moves and nothing ships.</p></div>

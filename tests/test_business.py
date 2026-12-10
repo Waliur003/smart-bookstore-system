@@ -311,18 +311,30 @@ def test_registered_customer_suspension_on_third_warning(client, app):
     login(client)
     data = {'_csrf': csrf(client), 'comment': BLOCKED_COMMENT}
     response = client.post('/book/b1/review', data=data, follow_redirects=True)
-    assert b'Your account was suspended.' in response.data
-    assert b'Post review' not in response.data
+    assert b'Your account was suspended. You have been signed out' in response.data
+    with client.session_transaction() as session:
+        assert 'account_id' not in session
     third = repo.read('accounts')[0]
     assert third['offense_count'] == 3
     assert third['status'] == 'suspended'
     assert third['role'] == 'RC'
-    assert client.post('/book/b1/review', data=data).status_code == 403
+    # Signed out, the browser can only post as a visitor, which leaves rc1 alone.
+    client.post('/book/b1/review', data={**data, '_csrf': csrf(client)})
+    assert repo.read('reviews')[-1]['account_id'] is None
+    assert repo.read('accounts')[0] == third
     with pytest.raises(BusinessError, match='Account suspended'):
         submit_review(repo, 'rc1', 'b1', None, BLOCKED_COMMENT)
-    assert len(repo.read('reviews')) == 3
-    admin_action(repo, 'su1', 'reinstate', {'account_id': 'rc1'})
-    assert repo.read('accounts')[0]['offense_count'] == 3
+    assert len(repo.read('reviews')) == 4
+    assert login(client).location == '/login'
+    assert b'Sign-in denied because your account is suspended.' in client.get('/login').data
+
+    with pytest.raises(BusinessError, match='remove 1 or 2 warnings'):
+        admin_action(repo, 'su1', 'reinstate', {'account_id': 'rc1'})
+    admin_action(repo, 'su1', 'reinstate', {'account_id': 'rc1', 'warnings_removed': '1'})
+    assert (repo.read('accounts')[0]['offense_count'], repo.read('accounts')[0]['status']) == (2, 'active')
+    assert login(client).location == '/'
+    again = submit_review(repo, 'rc1', 'b1', None, BLOCKED_COMMENT)
+    assert (again['offense_count'], again['status']) == (3, 'suspended')
 
 
 def test_startup_migrates_legacy_warning_counts_once(app):
@@ -342,16 +354,17 @@ def test_startup_migrates_legacy_warning_counts_once(app):
     create_app(app.config)
     assert repo.read() == expected
 
-    admin_action(repo, 'su1', 'reinstate', {'account_id': 'rc1'})
+    admin_action(repo, 'su1', 'reinstate', {'account_id': 'rc1', 'warnings_removed': '2'})
+    assert repo.read('accounts')[0]['offense_count'] == 0
     result = submit_review(repo, 'rc1', 'b1', None, BLOCKED_COMMENT)
-    assert (result['offense_count'], result['status']) == (2, 'active')
+    assert (result['offense_count'], result['status']) == (1, 'active')
 
     def simulate_archived_review(db):
         db['reviews'].pop(0)
 
     repo.commit(simulate_archived_review)
     create_app(app.config)
-    assert repo.read('accounts')[0]['offense_count'] == 2
+    assert repo.read('accounts')[0]['offense_count'] == 1
 
 @pytest.mark.parametrize('deposit', [None, -1, 0, 99, 100, True, 101.5, '101.5'])
 def test_invalid_reinstatement_deposits_leave_account_unchanged(app, deposit):
@@ -375,7 +388,7 @@ def test_staff_can_record_deposit_and_reinstate_customer(client, app):
 
     repo.commit(suspend)
     login(client, 'vip1')
-    data = {'action': 'reinstate', 'account_id': 'rc1', 'deposit_cents': '101'}
+    data = {'action': 'reinstate', 'account_id': 'rc1', 'deposit_cents': '101', 'warnings_removed': '1'}
     assert client.post('/admin', data={**data, '_csrf': csrf(client)}).status_code == 403
 
     login(client, 'su1')
@@ -383,7 +396,7 @@ def test_staff_can_record_deposit_and_reinstate_customer(client, app):
     response = client.post('/admin', data={**data, '_csrf': csrf(client)}, follow_redirects=True)
     assert b'Administrative change saved and audited.' in response.data
     account = repo.read('accounts')[0]
-    assert (account['balance_cents'], account['status'], account['offense_count']) == (1, 'active', 1)
+    assert (account['balance_cents'], account['status'], account['offense_count']) == (1, 'active', 0)
     audit = repo.read('audit')[-1]
     assert (audit['action'], audit['staff_id'], audit['target']) == ('reinstate', 'su1', 'rc1')
 

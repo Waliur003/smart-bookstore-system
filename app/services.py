@@ -2,6 +2,8 @@ import re
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
+from .biometrics import best_match, delete_enrollment, embed, save_enrollment
+from .repository import BIOMETRIC_KINDS
 
 class BusinessError(Exception):
     pass
@@ -256,9 +258,20 @@ def recommendations(db, account_id=None):
     purchased_books = [book for book in eligible if book['id'] in purchased]
     return (unpurchased + purchased_books)[:3]
 
+MAX_DEPOSIT_CENTS = 1_000_000  # $10,000.00 per deposit, to catch typing mistakes.
+
+def deposit_cents(value, invalid):
+    """Return a deposit as whole cents from an int or a digits-only string, else raise BusinessError(invalid)."""
+    if isinstance(value, str) and value.isascii() and value.isdigit():
+        value = int(value)
+    if type(value) is not int or not 1 <= value <= MAX_DEPOSIT_CENTS:
+        raise BusinessError(invalid)
+    return value
+
 def admin_action(repo, staff_id, action, data):
     def txn(db):
         require_account(db,staff_id,('SU',))
+        amount = warnings_removed = None
         if action=='add_book':
             title=str(data.get('title','')).strip()[:150]
             author=str(data.get('author','')).strip()[:150]
@@ -298,16 +311,22 @@ def admin_action(repo, staff_id, action, data):
         elif action=='reinstate':
             a=next((x for x in db['accounts'] if x['id']==data.get('account_id')),None)
             if not a or a['role']=='SU': raise BusinessError('Customer not found.')
+            if a['status']=='active' and a['balance_cents']>=0:
+                raise BusinessError('This account is not suspended.')
+            if a['offense_count']>0:
+                choice = data.get('warnings_removed')
+                if type(choice) is str:
+                    choice = {'1': 1, '2': 2}.get(choice)
+                if type(choice) is not int or choice not in (1, 2):
+                    raise BusinessError('Choose whether to remove 1 or 2 warnings.')
+                warnings_removed = min(choice, a['offense_count'])
+                a['offense_count'] -= warnings_removed
             if a['balance_cents']<0:
-                deposit = data.get('deposit_cents')
-                if isinstance(deposit, str):
-                    try:
-                        deposit = int(deposit)
-                    except ValueError:
-                        raise BusinessError('Enter the deposit in whole cents.')
-                if type(deposit) is not int or deposit <= -a['balance_cents']:
+                amount = deposit_cents(data.get('deposit_cents'),
+                                       'Enter a deposit in whole cents, up to $10,000.00.')
+                if amount <= -a['balance_cents']:
                     raise BusinessError('The deposit must leave a positive balance.')
-                a['balance_cents'] += deposit
+                a['balance_cents'] += amount
             a['status']='active'
             target=a['id']
         elif action=='set_cover':
@@ -317,7 +336,81 @@ def admin_action(repo, staff_id, action, data):
             if not url.startswith('/covers/'): raise BusinessError('Invalid cover image.')
             b['cover_url']=url
             target=b['id']
+        elif action=='add_funds':
+            a=next((x for x in db['accounts'] if x['id']==data.get('account_id')),None)
+            if not a or a['role']=='SU': raise BusinessError('Customer not found.')
+            if a['balance_cents']<0:
+                raise BusinessError('This account has a negative balance. Use Reinstate to record a deposit and reopen it.')
+            amount = deposit_cents(data.get('amount_cents'), 'Enter an amount in whole cents, from 1 to 1,000,000 ($10,000.00).')
+            a['balance_cents'] += amount
+            target=a['id']
         else: raise BusinessError('Unknown admin action.')
-        db['audit'].append({'id':uid(),'staff_id':staff_id,'action':action,'target':target,'created_at':now()})
+        entry={'id':uid(),'staff_id':staff_id,'action':action,'target':target,'created_at':now()}
+        if amount is not None: entry['amount_cents']=amount
+        if warnings_removed is not None: entry['warnings_removed']=warnings_removed
+        db['audit'].append(entry)
         return target
     return repo.commit(txn)
+
+UNUSABLE_SAMPLE = {
+    'face': 'We could not use that photo. Use a clear photo with exactly one face in it.',
+    'voice': 'We could not use that clip. Record at least two seconds of speech.',
+}
+
+def create_enrolled_account(repo, name, role, kind, sample_bytes, created_by=None):
+    """Create an active account enrolled with one face or voice sample; return the account.
+
+    The sample is saved before the account is committed, and removed again if the commit
+    fails. The duplicate check runs again inside the commit, so two sign-ups with the same
+    face or voice cannot both succeed.
+    """
+    name = ' '.join(str(name or '').split())
+    if not 1 <= len(name) <= 80:
+        raise BusinessError('Enter a name of 1 to 80 characters.')
+    if role not in ('RC', 'SU'):
+        raise BusinessError('New accounts must be customers or store staff.')
+    if kind not in BIOMETRIC_KINDS:
+        raise BusinessError('Choose face or voice.')
+    if not sample_bytes:
+        raise BusinessError('Provide a face photo or voice clip.')
+    vector = embed(kind, sample_bytes)
+    if vector is None:
+        raise BusinessError(UNUSABLE_SAMPLE[kind])
+    if best_match(kind, vector, repo.read('accounts')):
+        raise BusinessError('This face or voice is already registered.')
+    account_id = uid()
+    try:
+        save_enrollment(account_id, kind, sample_bytes, vector)
+    except ValueError:
+        raise BusinessError(UNUSABLE_SAMPLE[kind])
+
+    def txn(db):
+        if created_by is not None:
+            require_account(db, created_by, ('SU',))
+        if best_match(kind, vector, db['accounts']):
+            raise BusinessError('This face or voice is already registered.')
+        account = {'id': account_id, 'name': name, 'role': role, 'status': 'active', 'balance_cents': 0,
+                   'offense_count': 0, 'enrolled': {k: k == kind for k in BIOMETRIC_KINDS}}
+        db['accounts'].append(account)
+        db['audit'].append({'id': uid(), 'staff_id': created_by,
+                            'action': 'register' if created_by is None else 'create_staff',
+                            'target': account_id, 'created_at': now()})
+        return account
+
+    try:
+        return repo.commit(txn)
+    except BaseException:
+        delete_enrollment(account_id, kind)
+        raise
+
+def register_visitor(repo, name, kind, sample_bytes):
+    """Sign a visitor up as a registered customer with a $0 balance."""
+    return create_enrolled_account(repo, name, 'RC', kind, sample_bytes)
+
+def create_staff(repo, staff_id, name, kind, sample_bytes):
+    """A signed-in SU creates another SU, enrolled with the new staff member's own face or voice.
+
+    The staff check runs before any sample is processed, and again inside the commit.
+    """
+    require_account(repo.read(), staff_id, ('SU',))
+    return create_enrolled_account(repo, name, 'SU', kind, sample_bytes, created_by=staff_id)

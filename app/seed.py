@@ -1,10 +1,14 @@
 from collections import Counter
+from .repository import BIOMETRIC_KINDS
 from .services import weighted_rating
 
 BALANCE_POLICY = (
     'An overspending order completes with a $1 fine. A negative balance blocks sign-in '
     'until store staff record a deposit that leaves a positive balance and reopen the account.'
 )
+
+# Built-in demo accounts. Only these can use demo login, which skips the face and voice check.
+SEED_IDS = ('rc1', 'vip1', 'su1')
 
 # First publication years of the seeded titles.
 PUBLISHED = {
@@ -18,6 +22,12 @@ PUBLISHED = {
 # Placeholder years that earlier versions of the seed data stored.
 OLD_PLACEHOLDER_YEARS = (1813, 1895, 1900)
 
+FUNDS_POLICY = {
+    'id': 'funds', 'title': 'Adding funds',
+    'text': 'New customer accounts start with a $0.00 balance. Customers add simulated funds on their '
+            'account page, and store staff can also add funds to a customer account.',
+}
+
 def seed(repo):
     def apply(db):
         if db['accounts'] or db['books']:
@@ -26,6 +36,11 @@ def seed(repo):
                 for account in db['accounts']:
                     account['offense_count'] = warnings[account['id']]
                 db['review_warning_counts_migrated'] = True
+            for account in db['accounts']:
+                enrolled = account.setdefault('enrolled', {})
+                if isinstance(enrolled, dict):
+                    for kind in BIOMETRIC_KINDS:
+                        enrolled.setdefault(kind, False)
             for book in db['books']:
                 book['rating'], book['order_flag'] = weighted_rating(db, book['id'])
                 if book['title'] in PUBLISHED and book.get('published_year') in OLD_PLACEHOLDER_YEARS:
@@ -34,11 +49,13 @@ def seed(repo):
                 if (policy['id'] == 'balance' and
                         policy['text'] == 'An overspending order completes with a $1 fine, then a negative balance suspends purchasing.'):
                     policy['text'] = BALANCE_POLICY
+            if not any(policy['id'] == FUNDS_POLICY['id'] for policy in db['policies']):
+                db['policies'].append(dict(FUNDS_POLICY))
             return
         db['accounts'] = [
-            {'id':'rc1','name':'Alex Customer','role':'RC','status':'active','balance_cents':25000,'offense_count':0},
-            {'id':'vip1','name':'Taylor VIP','role':'VC','status':'active','balance_cents':40000,'offense_count':0},
-            {'id':'su1','name':'Jordan Staff','role':'SU','status':'active','balance_cents':0,'offense_count':0},
+            {'id':'rc1','name':'Alex Customer','role':'RC','status':'active','balance_cents':25000,'offense_count':0,'enrolled':{'face':False,'voice':False}},
+            {'id':'vip1','name':'Taylor VIP','role':'VC','status':'active','balance_cents':40000,'offense_count':0,'enrolled':{'face':False,'voice':False}},
+            {'id':'su1','name':'Jordan Staff','role':'SU','status':'active','balance_cents':0,'offense_count':0,'enrolled':{'face':False,'voice':False}},
         ]
         db['review_warning_counts_migrated'] = True
         titles = [
@@ -57,5 +74,6 @@ def seed(repo):
             {'id':'shipping','title':'Ordering','text':'This is a local academic demo. Purchases are simulated and no shipment is sent.'},
             {'id':'vip','title':'VIP','text':'VIP status starts after more than three completed purchases or more than $200 total spend. Future purchases get 10% off.'},
             {'id':'balance','title':'Balance','text':BALANCE_POLICY},
+            dict(FUNDS_POLICY),
         ]
     repo.commit(apply)

@@ -240,7 +240,7 @@
     f.ownerDocument.querySelectorAll('input[form="' + f.id + '"]').forEach(i => i.addEventListener('input', () => { btn.disabled = false; }));
   });
 
-  /* Sign-in sample */
+  /* Picture upload with a preview (search by picture) */
   const zone = $('[data-drop]');
   if (zone) {
     const file = $('input', zone), title = $('[data-drop-title]', zone), hint = $('[data-drop-hint]', zone), img = $('[data-drop-preview]', zone);
@@ -262,6 +262,151 @@
     ['dragenter', 'dragover'].forEach(n => zone.addEventListener(n, () => zone.classList.add('is-over')));
     ['dragleave', 'drop'].forEach(n => zone.addEventListener(n, () => zone.classList.remove('is-over')));
   }
+
+  /* Live face or voice capture: sign-in, sign-up and new staff accounts */
+  $$('[data-capture]').forEach(box => {
+    const form = box.closest('form');
+    const file = $('[data-capture-file]', box), methods = $$('[data-capture-method]', box);
+    const video = $('[data-capture-video]', box), shot = $('[data-capture-shot]', box), clip = $('[data-capture-clip]', box);
+    const meter = $('[data-capture-meter]', box), count = $('[data-capture-count]', box), msg = $('[data-capture-msg]', box);
+    const start = $('[data-capture-start]', box), take = $('[data-capture-take]', box), retake = $('[data-capture-retake]', box);
+    const submits = $$('button:not([type=button])', form);
+    const SECONDS = 4;
+    const copy = {
+      face: { device: 'camera', start: 'Turn on camera', take: 'Take photo',
+        idle: 'Turn on the camera, look straight at it, and take a photo with only one face in view.',
+        live: 'Center the face in good light, then take the photo.',
+        done: 'Photo ready. Retake it if the face is not clear.' },
+      voice: { device: 'microphone', start: 'Turn on microphone', take: 'Record ' + SECONDS + ' seconds',
+        idle: 'Turn on the microphone, then speak for ' + SECONDS + ' seconds. For example: “My name is Sam and I am signing in to Smart Bookstore.”',
+        live: 'When you are ready, start recording and keep speaking until the countdown ends.',
+        done: 'Clip ready. Play it back, or record again.' }
+    };
+    let stream = null, recorder = null, timer = null, preview = null, attempt = 0;
+    const kind = () => (methods.find(m => m.checked) || methods[0]).value;
+    const say = text => { msg.textContent = text; };
+    const ready = () => submits.forEach(b => { b.disabled = !(file.files && file.files.length); });
+    const stopStream = () => { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null; };
+    const forget = () => { if (preview) URL.revokeObjectURL(preview); preview = null; };
+    const blocked = k => {
+      if (!window.isSecureContext || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia))
+        return 'Browsers only allow the camera and microphone on a secure page. Open this site at http://localhost' + (location.port ? ':' + location.port : '') + ' or over HTTPS.';
+      if (k === 'voice' && !window.MediaRecorder) return 'This browser cannot record audio. Use Chrome, or choose Face.';
+      try { new DataTransfer(); } catch (_) { return 'This browser cannot attach a photo or recording to the form. Use Chrome.'; }
+      return '';
+    };
+    const failure = (err, k) => {
+      const device = copy[k].device;
+      switch (err && err.name) {
+        case 'NotAllowedError': case 'SecurityError':
+          return 'Access to your ' + device + ' was blocked. Allow it in your browser’s site settings, next to the address bar, then try again.';
+        case 'NotFoundError': case 'OverconstrainedError':
+          return 'No ' + device + ' was found. Connect one, then try again.';
+        case 'NotReadableError': case 'AbortError':
+          return 'Your ' + device + ' is in use by another app or tab. Close it, then try again.';
+        default:
+          return 'Your ' + device + ' could not start. Try again.';
+      }
+    };
+    const attach = (blob, name) => {
+      const files = new DataTransfer();
+      files.items.add(new File([blob], name, { type: blob.type }));
+      file.files = files.files;
+      ready();
+    };
+    const finish = (el, k) => {
+      [take, meter, video].forEach(x => { x.hidden = true; });
+      el.hidden = false; retake.hidden = false; say(copy[k].done); retake.focus();
+    };
+    function halt() {
+      attempt += 1; clearInterval(timer);
+      if (recorder && recorder.state !== 'inactive') { recorder.onstop = null; recorder.stop(); }
+      recorder = null; stopStream();
+    }
+    function reset(message) {
+      halt(); forget(); file.value = '';
+      const k = kind();
+      [video, shot, clip, meter, take, retake].forEach(x => { x.hidden = true; });
+      start.hidden = false; start.disabled = false; start.textContent = copy[k].start;
+      if (!file.hidden) file.accept = k === 'voice' ? 'audio/*' : 'image/*';
+      const problem = blocked(k);
+      start.disabled = Boolean(problem);
+      say(problem || message || copy[k].idle); ready();
+    }
+    start.addEventListener('click', async () => {
+      const k = kind(), mine = ++attempt;
+      start.disabled = true; say('Waiting for permission to use your ' + copy[k].device + '…');
+      let media;
+      try {
+        media = await navigator.mediaDevices.getUserMedia(k === 'voice'
+          ? { audio: { echoCancellation: true, noiseSuppression: true } }
+          : { video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } } });
+      } catch (err) {
+        if (mine === attempt) { start.disabled = false; say(failure(err, k)); }
+        return;
+      }
+      if (mine !== attempt) { media.getTracks().forEach(t => t.stop()); return; }  // switched or left meanwhile
+      stream = media; start.hidden = true;
+      take.hidden = false; take.disabled = false; take.textContent = copy[k].take;
+      if (k === 'face') { video.srcObject = stream; video.hidden = false; video.play().catch(() => {}); }
+      else { meter.hidden = false; count.textContent = ''; }
+      say(copy[k].live); take.focus();
+    });
+    take.addEventListener('click', () => {
+      const k = kind();
+      if (!stream) return reset();
+      if (k === 'face') {
+        if (!video.videoWidth) return say('The camera is still starting. Try again in a moment.');
+        const canvas = document.createElement('canvas');
+        canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+        canvas.getContext('2d').drawImage(video, 0, 0);
+        canvas.toBlob(blob => {
+          if (!blob) return say('The photo could not be taken. Try again.');
+          stopStream(); forget(); preview = URL.createObjectURL(blob); shot.src = preview;
+          attach(blob, 'face.jpg'); finish(shot, 'face');
+        }, 'image/jpeg', 0.9);
+        return;
+      }
+      // Chrome records webm; Safari records mp4. The server converts either with ffmpeg.
+      const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus']
+        .find(t => MediaRecorder.isTypeSupported(t)) || '';
+      let rec;
+      try { rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined); }
+      catch (_) { return reset('This browser cannot record from your microphone. Use Chrome, or choose Face.'); }
+      const chunks = [];
+      rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+      rec.onstop = () => {
+        clearInterval(timer); stopStream(); recorder = null; meter.classList.remove('is-live');
+        if (!chunks.length) return reset('Nothing was recorded. Try again.');
+        const blob = new Blob(chunks, { type: rec.mimeType || type || 'audio/webm' });
+        const ext = /mp4/.test(blob.type) ? 'm4a' : /ogg/.test(blob.type) ? 'ogg' : 'webm';
+        forget(); preview = URL.createObjectURL(blob); clip.src = preview;
+        attach(blob, 'voice.' + ext); finish(clip, 'voice');
+      };
+      recorder = rec;
+      let left = SECONDS;
+      take.disabled = true; take.textContent = 'Recording…'; count.textContent = left;
+      meter.classList.add('is-live'); say('Recording. Keep speaking until the countdown ends.');
+      rec.start();
+      timer = setInterval(() => {
+        left -= 1; count.textContent = Math.max(left, 0);
+        if (left <= 0) { clearInterval(timer); if (rec.state === 'recording') rec.stop(); }
+      }, 1000);
+    });
+    retake.addEventListener('click', () => { reset(); start.click(); });
+    methods.forEach(m => m.addEventListener('change', () => reset()));
+    file.addEventListener('change', () => {  // demo mode: a file chosen by hand replaces any capture
+      halt(); forget();
+      [video, shot, clip, meter, take, retake].forEach(x => { x.hidden = true; });
+      start.hidden = false; start.disabled = Boolean(blocked(kind())); start.textContent = copy[kind()].start;
+      say(file.files.length ? 'Using the file you chose: ' + file.files[0].name : copy[kind()].idle); ready();
+    });
+    form.addEventListener('submit', halt);
+    window.addEventListener('pagehide', halt);
+    const dialog = box.closest('dialog');
+    if (dialog) dialog.addEventListener('close', () => reset());  // turn the camera or mic off when the dialog closes
+    reset();
+  });
 
   /* Assistant */
   const ask = $('[data-ask]');
