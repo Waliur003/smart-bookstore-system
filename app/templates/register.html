@@ -1,0 +1,12 @@
+{% extends 'base.html' %}{% import '_macros.html' as ui with context %}{% block title %}Create an account{% endblock %}
+{% block content %}<div class="wrap page signin"><h1>Create an account</h1>
+<div class="signin__grid"><section><h2>Enroll your face or voice</h2>
+<form class="stack" method="post" action="{{ url_for('register') }}" enctype="multipart/form-data"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <label class="field">Your name<input name="name" value="{{ name }}" required maxlength="80" autocomplete="name"></label>
+  {{ ui.capture(demo, kind, 'register') }}
+  <button class="btn btn--buy btn--big">Create account</button></form>
+<p class="muted">Already have an account? <a href="{{ url_for('login') }}">Sign in</a></p></section>
+<section><h2>What to expect</h2>
+<p>You will always sign in with the method you choose here, so pick the one you can use every time.</p>
+<p>We keep this sample to recognize you when you sign in. Samples you give when signing in are compared and then discarded.</p>
+<p>New accounts start with a balance of {{ 0|money }}. After you sign in, add simulated funds on your account page before you buy.</p></section></div></div>{% endblock %}

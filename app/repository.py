@@ -6,6 +6,23 @@ from pathlib import Path
 from filelock import FileLock
 
 COLLECTIONS = ('accounts', 'sessions', 'books', 'orders', 'reviews', 'audit', 'taboo_words', 'policies', 'views')
+BIOMETRIC_KINDS = ('face', 'voice')
+
+def write_atomic(path, data):
+    """Write bytes to path through a temporary sibling file and an atomic replace."""
+    path = Path(path)
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile('wb', dir=path.parent, prefix='.snapshot-',
+                                         suffix='.tmp', delete=False) as f:
+            temp_path = f.name
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp_path, path)
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            os.unlink(temp_path)
 
 class Repository:
     def __init__(self, filename):
@@ -34,18 +51,7 @@ class Repository:
             data = copy.deepcopy(self._load())
             result = change(data)
             self._validate(data)
-            temp_path = None
-            try:
-                with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=self.path.parent,
-                                                 prefix='.snapshot-', suffix='.tmp', delete=False) as f:
-                    temp_path = f.name
-                    json.dump(data, f, ensure_ascii=False, indent=2)
-                    f.flush()
-                    os.fsync(f.fileno())
-                os.replace(temp_path, self.path)
-            finally:
-                if temp_path and os.path.exists(temp_path):
-                    os.unlink(temp_path)
+            write_atomic(self.path, json.dumps(data, ensure_ascii=False, indent=2).encode('utf-8'))
             return result
 
     @staticmethod
@@ -61,6 +67,10 @@ class Repository:
                 raise ValueError('Invalid account role/status')
             if not isinstance(a['balance_cents'], int):
                 raise ValueError('Balance must be stored as integer cents')
+            enrolled = a.get('enrolled')
+            if (not isinstance(enrolled, dict) or set(enrolled) != set(BIOMETRIC_KINDS)
+                    or not all(type(v) is bool for v in enrolled.values())):
+                raise ValueError('Account enrolled flags must be {"face": bool, "voice": bool}')
         for b in db['books']:
             if b['stock'] < 0 or b['price_cents'] < 0:
                 raise ValueError('Invalid book price/stock')

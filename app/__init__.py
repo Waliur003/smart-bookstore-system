@@ -5,9 +5,9 @@ from flask import Flask, abort, flash, g, jsonify, redirect, render_template, re
 from .config import Config
 from .services import record_view
 from .repository import Repository
-from .seed import seed
+from .seed import SEED_IDS, seed
 from .services import decade_of
-from .services import (BusinessError,add_funds,admin_action,catalog,purchase,recommendations,submit_review,valid_stars)
+from .services import (BusinessError,add_funds,admin_action,catalog,create_staff,purchase,recommendations,register_visitor,submit_review,valid_stars)
 from .ai import answer
 from .biometrics import recognize,BiometricUnavailable
 from .image_search import save_cover,search_by_image
@@ -27,10 +27,12 @@ def create_app(test_config=None):
         g.db=repo.read()
         user_id=session.get('account_id')
         g.user=next((a for a in g.db['accounts'] if a['id']==user_id),None)
-        if g.user and g.user['balance_cents'] < 0:
+        if g.user and (g.user['balance_cents'] < 0 or g.user['status'] == 'suspended'):
+            flash('Your account has a negative balance. Contact store staff to reopen it.'
+                  if g.user['balance_cents'] < 0 else
+                  'Your account is suspended. Contact store staff to reinstate it.', 'error')
             session.pop('account_id', None)
             g.user = None
-            flash('Your account has a negative balance. Contact store staff to reopen it.', 'error')
         if not session.get('csrf'):session['csrf']=secrets.token_hex(24)
         if request.method in ('POST','PUT','PATCH','DELETE'):
             token=request.form.get('_csrf') or request.headers.get('X-CSRF-Token')
@@ -103,6 +105,8 @@ def create_app(test_config=None):
                 if not app.config['DEMO_MODE'] or request.remote_addr not in ('127.0.0.1','::1'):
                     abort(403)
                 account_id=request.form.get('account_id')
+                if account_id not in SEED_IDS:
+                    abort(403)
                 matched=next((a for a in g.db['accounts'] if a['id']==account_id),None)
             elif method in ('face','voice'):
                 f=request.files.get('sample')
@@ -117,16 +121,44 @@ def create_app(test_config=None):
                 if matched['balance_cents'] < 0:
                     flash('Sign-in denied because your balance is negative. Contact store staff to reopen your account.', 'error')
                     return redirect(url_for('login'))
+                if matched['status'] == 'suspended':
+                    flash('Sign-in denied because your account is suspended. Contact store staff to reinstate it.', 'error')
+                    return redirect(url_for('login'))
                 session.clear();session['account_id']=matched['id'];session['csrf']=secrets.token_hex(24)
                 flash('Signed in as '+matched['name']+'.','success')
                 return redirect(url_for('index'))
             flash('Login denied. No matching enrolled account.','error')
             return redirect(url_for('login'))
-        return render_template('login.html',accounts=g.db['accounts'],demo=app.config['DEMO_MODE'])
+        demo_accounts = ([a for seed_id in SEED_IDS for a in g.db['accounts'] if a['id'] == seed_id]
+                         if app.config['DEMO_MODE'] else [])
+        return render_template('login.html',demo_accounts=demo_accounts,demo=app.config['DEMO_MODE'])
 
     @app.post('/logout')
     def logout():
         session.clear();flash('Signed out.','success');return redirect(url_for('index'))
+
+    @app.route('/register', methods=['GET', 'POST'])
+    def register():
+        if g.user:
+            return redirect(url_for('index'))
+        name, kind = '', 'face'
+        if request.method == 'POST':
+            name, kind = request.form.get('name', '')[:200], request.form.get('method', '')
+            sample = request.files.get('sample')
+            try:
+                register_visitor(repo, name, kind, sample.read() if sample and sample.filename else b'')
+            except BusinessError as exc:
+                flash(str(exc), 'error')
+            except BiometricUnavailable as exc:
+                flash('Biometric model unavailable: ' + str(exc), 'error')
+            except OSError:
+                app.logger.exception('Could not save a sign-up sample')
+                flash('We could not save your sample. Try again.', 'error')
+            else:
+                flash('Account created. Sign in with your ' + kind + '.', 'success')
+                return redirect(url_for('login'))
+            return render_template('register.html', name=name, kind=kind, demo=app.config['DEMO_MODE']), 400
+        return render_template('register.html', name=name, kind=kind, demo=app.config['DEMO_MODE'])
 
     @app.route('/cart')
     def cart():
@@ -203,7 +235,8 @@ def create_app(test_config=None):
             flash('Review submitted.', 'success')
 
         if result['status'] == 'suspended':
-            flash('Your account was suspended. Store staff can reinstate it.', 'error')
+            session.pop('account_id', None)
+            flash('Your account was suspended. You have been signed out until store staff reinstate it.', 'error')
         if result['demoted']:
             flash('Your VIP status was removed. Your account is now a registered customer account.', 'error')
         return redirect(url_for('book_details', book_id=book_id))
@@ -227,8 +260,32 @@ def create_app(test_config=None):
             return redirect(url_for('admin'))
         held = [account for account in g.db['accounts']
                 if account['role'] != 'SU' and (account['status'] == 'suspended' or account['balance_cents'] < 0)]
-        return render_template('admin.html',books=g.db['books'],held=held,
+        customers = sorted((account for account in g.db['accounts'] if account['role'] != 'SU'),
+                           key=lambda account: account['name'].casefold())
+        staff = sorted((account for account in g.db['accounts'] if account['role'] == 'SU'),
+                       key=lambda account: account['name'].casefold())
+        return render_template('admin.html',books=g.db['books'],held=held,customers=customers,staff=staff,
+                               demo=app.config['DEMO_MODE'],seed_ids=SEED_IDS,
                                taboo_words=g.db['taboo_words'],audit=list(reversed(g.db['audit']))[:20])
+
+    @app.post('/admin/staff')
+    @required('SU')
+    def add_staff():
+        kind = request.form.get('method', '')
+        sample = request.files.get('sample')
+        try:
+            account = create_staff(repo, g.user['id'], request.form.get('name', '')[:200], kind,
+                                   sample.read() if sample and sample.filename else b'')
+        except BusinessError as exc:
+            flash(str(exc), 'error')
+        except BiometricUnavailable as exc:
+            flash('Biometric model unavailable: ' + str(exc), 'error')
+        except OSError:
+            app.logger.exception('Could not save a staff sample')
+            flash('We could not save the sample. Try again.', 'error')
+        else:
+            flash('Staff account created for ' + account['name'] + '. They sign in with their ' + kind + '.', 'success')
+        return redirect(url_for('admin'))
 
     @app.route('/search/image',methods=['GET','POST'])
     def image_search():

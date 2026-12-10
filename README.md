@@ -88,17 +88,18 @@ flowchart TD
 | Visitor (VS) | Browse, search, general AI assistance |
 | Registered Customer (RC) | Purchase, reviews, balance, personalized recommendations |
 | VIP Customer (VC) | All RC privileges and 10% discount |
-| Super-User (SU) | Inventory management, moderation, account reinstatement |
+| Super-User (SU) | Inventory management, moderation, customer deposits, account reinstatement, staff account creation |
 
 VIP customers are automatically promoted after more than three completed purchases or more than $200 in lifetime spending.
 
 ## 5. Core Features
 
 ### Biometric Authentication
-- Face or voice login for enrolled accounts.
-- Role-specific sessions.
-- Low-confidence matches are rejected.
-- Suspended customers receive browse-only access.
+- Visitors create an account at `/register` by capturing one face photo or voice clip with the camera or microphone. They then sign in with that method.
+- A face or voice that is already registered cannot register again.
+- Sign-in compares the live sample with the enrolled ones and rejects low-confidence matches. Live samples are never saved.
+- Accounts that are suspended or have a negative balance cannot sign in.
+- Demo login (`DEMO_MODE=1`, localhost only) is limited to the three seed accounts.
 
 ### Book Catalog
 - Search by title, author, category, publication date, or cover image.
@@ -106,9 +107,9 @@ VIP customers are automatically promoted after more than three completed purchas
 - Use locally maintained catalog records.
 
 ### Purchasing System
-- Simulated account balance.
+- Simulated account balance. New customers start at $0.00 and add funds on their account page, or store staff add funds for them.
 - Inventory and order-history updates.
-- A $1 fine when a purchase exceeds the available balance.
+- A $1 fine when a purchase exceeds the available balance. The cart warns about the fine before checkout.
 - Automatic suspension when the balance becomes negative.
 
 ### VIP Membership
@@ -137,7 +138,9 @@ VIP customers are automatically promoted after more than three completed purchas
 ### Administrative Dashboard
 - Add and edit books.
 - Manage prohibited words.
-- Reinstate suspended accounts.
+- Add funds to customer accounts.
+- Reinstate suspended accounts, removing 1 or 2 warnings and recording any deposit needed.
+- Create staff accounts enrolled with the new staff member's face or voice.
 - Maintain staff audit records.
 
 ### Voice Accessibility (Proposed)
@@ -171,7 +174,7 @@ Repository updates use a locked transaction and atomic JSON snapshot replacement
 
 - Server-side role-based authorization.
 - Private records accessible only to authorized users.
-- Temporary biometric samples discarded after matching.
+- Enrollment samples kept as local files in `data/biometrics/`, outside version control; sign-in samples discarded after matching.
 - Failed biometric authentication denies access.
 - Purchase transactions preserve data consistency.
 - Administrative changes are audited.
@@ -202,6 +205,19 @@ python run.py
 
 The commands above describe the intended setup after the implementation files are created. On Windows without WSL, virtual environment activation differs.
 
+### Face and voice sign-in
+
+Biometric sign-in needs extra packages and the `ffmpeg` audio converter. On macOS with Homebrew:
+
+```bash
+brew install ffmpeg cmake libpng
+CMAKE_PREFIX_PATH=/opt/homebrew pip install -r requirements-biometric.txt
+```
+
+Building `dlib` can take several minutes. `CMAKE_PREFIX_PATH` makes it use Homebrew's `libpng`. Use Chrome at `http://localhost:5000`, because browsers allow the camera and microphone only on secure pages, and `localhost` counts as one.
+
+To sign in as a seed account without a face or voice sample, start the app with `DEMO_MODE=1 python run.py`. Demo sign-in works only from the same computer, and only for the seed accounts: Alex Customer, Taylor VIP and Jordan Staff. Jordan Staff can then create real staff accounts from the Staff Dashboard.
+
 ## 9. Testing
 
 Testing will cover:
@@ -224,6 +240,8 @@ pytest
 ## 10. Documentation
 
 - [`docs/reports/`](docs/reports/) — Phase I Software Requirements Specification and Phase II Design Report.
+- [`docs/reports/uc1-report-update.md`](docs/reports/uc1-report-update.md) — How UC-1 biometric login, enrollment, deposits and reinstatement were finally built, as an update to both reports.
+- [`docs/biometric-matching.md`](docs/biometric-matching.md) — Why sign-in matches embeddings instead of training a classifier.
 - `docs/architecture/` — Architecture and design diagrams.
 
 These documents define the expected behavior and proposed system design.
