@@ -294,6 +294,129 @@
     r.start(); btn.classList.add('is-on'); say('Listening...');
   }
   const big = $('#voice-start'), small = $('[data-voice]');
-  if (big) big.addEventListener('click', () => listen(big));
   if (small && Recognition) { small.hidden = false; small.addEventListener('click', () => listen(small)); }
+
+  if (big) {
+    const form = $('#voice-command-form'), commandInput = $('#voice-command');
+    let results = [], selected = null, reviewedOrder = null, busy = false;
+    let lastResponse = status.textContent;
+
+    function speak(text) {
+      if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+    }
+
+    function respond(text) {
+      lastResponse = text;
+      status.textContent = text;
+      speak(text);
+    }
+
+    async function readCart() {
+      const response = await fetch('/cart', { credentials: 'same-origin' });
+      if (!response.ok) throw new Error('Unable to load your cart.');
+      const doc = parse(await response.text());
+      const root = $('#cart-root', doc);
+      const items = $$('.line', root).map(line => {
+        const quantity = $('[data-cart-step]', line).dataset.qty;
+        return quantity + ' × ' + $('h2', line).textContent.trim();
+      });
+      const total = $('.sum__total dd', root)?.textContent.trim();
+      const checkout = $('form[action="/checkout"]', root);
+      const warning = $('.sum .warn', root)?.textContent.trim() || '';
+      return {
+        summary: items.length ? items.join('. ') + '. Total ' + total + '. ' + warning : 'Your cart is empty.',
+        signature: JSON.stringify([items, total, warning]),
+        checkout: Boolean(checkout)
+      };
+    }
+
+    async function runCommand(raw) {
+      if (busy) return;
+      busy = true;
+      const rawCommand = raw.trim();
+      const command = rawCommand.toLowerCase().replace(/[.!?]+$/, '');
+      const priorOrder = reviewedOrder;
+      reviewedOrder = null;
+      try {
+        if (command.startsWith('search ')) {
+          selected = null;
+          results = [];
+          const query = rawCommand.slice(7).trim();
+          const response = await fetch('/api/books?q=' + encodeURIComponent(query));
+          if (!response.ok) throw new Error('Search failed. Please try again.');
+          results = (await response.json()).slice(0, 10);
+          respond(results.length
+            ? results.map((book, i) => (i + 1) + '. ' + book.title + ' by ' + book.author).join('. ') + '. Say book followed by its number.'
+            : 'No matching books found.');
+        } else if (/^book (\d+|one|two|three|four|five|six|seven|eight|nine|ten)$/.test(command)) {
+          const value = command.slice(5);
+          const words = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+          const index = /^\d+$/.test(value) ? Number(value) - 1 : words.indexOf(value);
+          selected = results[index] || null;
+          if (!selected) return respond('That result is unavailable. Search for a book first.');
+          const availability = selected.stock > 0 && selected.order_flag !== 'no-order' ? 'Available to order.' : 'Unavailable to order.';
+          respond(selected.title + ' by ' + selected.author + '. ' + selected.description + '. Price ' + money(selected.price_cents) + '. ' + availability);
+        } else if (command === 'add to cart') {
+          if (!selected) return respond('Choose a book from the search results first.');
+          const doc = await send('/cart/add/' + encodeURIComponent(selected.id), { _csrf: csrf(), quantity: '1' });
+          const messages = flashes(doc);
+          const error = messages.find(message => message.bad);
+          if (error) return respond(error.text);
+          const cartSummary = await readCart();
+          respond('Added to cart. ' + cartSummary.summary);
+        } else if (command === 'show cart') {
+          const order = await readCart();
+          if (order.checkout) reviewedOrder = order.signature;
+          respond(order.summary + (order.checkout ? ' Say confirm purchase to place this simulated order, or cancel.' : ''));
+        } else if (command === 'confirm purchase') {
+          if (!priorOrder) return respond('Say show cart to review your order first.');
+          const order = await readCart();
+          if (!order.checkout || order.signature !== priorOrder) return respond('Your cart or account changed. Say show cart to review it again.');
+          const doc = await send('/checkout', { _csrf: csrf() });
+          const messages = flashes(doc);
+          const receipt = messages.find(message => message.text.includes('Purchase completed'));
+          respond(receipt ? messages.map(message => message.text).join(' ') : 'Purchase was not completed. ' + messages.map(message => message.text).join(' '));
+        } else if (command === 'cancel') {
+          respond('Purchase confirmation cancelled.');
+        } else {
+          respond('Command not recognized. Try search, book number, add to cart, or show cart.');
+        }
+      } catch (error) {
+        respond(error.message || 'This command could not be completed.');
+      } finally {
+        busy = false;
+      }
+    }
+
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      runCommand(commandInput.value);
+    });
+    $('#voice-repeat').addEventListener('click', () => speak(lastResponse));
+    big.addEventListener('click', () => {
+      if (busy || big.disabled) return;
+      if (!Recognition) return respond('Speech recognition is unavailable. Use the typed command box.');
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
+      const recognition = new Recognition();
+      recognition.lang = 'en-US';
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+      recognition.onresult = event => runCommand(event.results[0][0].transcript);
+      recognition.onerror = () => respond('Unable to recognize speech. Try again or type a command.');
+      recognition.onend = () => {
+        big.disabled = false;
+        big.classList.remove('is-on');
+      };
+      try {
+        recognition.start();
+        big.disabled = true;
+        big.classList.add('is-on');
+        status.textContent = 'Listening...';
+      } catch (error) {
+        respond('Microphone unavailable. Type a command instead.');
+      }
+    });
+  }
 })();
