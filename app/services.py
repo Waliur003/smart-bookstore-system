@@ -183,9 +183,35 @@ def submit_review(repo, account_id, book_id, stars, comment):
         }
     return repo.commit(txn)
 
+def record_view(repo, account_id, book_id):
+    """Count one view of a book. Signed-in customers also get it in their browsing history."""
+    def txn(db):
+        book = next((b for b in db['books'] if b['id']==book_id), None)
+        if not book:
+            return None
+        book['views'] = book.get('views', 0) + 1
+        acc = next((a for a in db['accounts'] if a['id']==account_id), None)
+        if acc and acc['role'] in ('RC','VC'):
+            entry = next((v for v in db['views'] if v['account_id']==account_id and v['book_id']==book_id), None)
+            if entry:
+                entry['count'] += 1
+                entry['last_viewed_at'] = now()
+            else:
+                db['views'].append({'account_id':account_id, 'book_id':book_id, 'count':1, 'last_viewed_at':now()})
+        return book['views']
+    return repo.commit(txn)
+
+def popularity(book):
+    """Store-wide score: how often a book was bought plus how often it was viewed."""
+    return book['sold'] + book.get('views', 0)
+
 def recommendations(db, account_id=None):
     eligible = [book for book in db['books']
                 if book['stock'] > 0 and book['order_flag'] != 'no-order']
+    account = next((a for a in db.get('accounts', []) if a['id'] == account_id), None)
+    if account is not None and account['role'] == 'SU':
+        # Super-users see the same store-wide top 3 as visitors.
+        account_id = None
     books_by_id = {book['id']: book for book in db['books']}
     purchased = set()
     genre_scores = {}
@@ -215,10 +241,15 @@ def recommendations(db, account_id=None):
         for book_id, stars in latest_ratings.items():
             add_preference(book_id, stars - 3)
 
+        # Books the customer opened count too, but less than a purchase; repeat visits are capped.
+        for view in db.get('views', []):
+            if view['account_id'] == account_id:
+                add_preference(view['book_id'], min(view['count'], 3) * 0.5)
+
     def rank(book):
         preference = (genre_scores.get(book['genre'].casefold(), 0)
                       + 2 * author_scores.get(book['author'].casefold(), 0))
-        return (-preference, -book['sold'], -book['rating'], book['title'].casefold())
+        return (-preference, -popularity(book), -book['sold'], -book['rating'], book['title'].casefold())
 
     eligible.sort(key=rank)
     unpurchased = [book for book in eligible if book['id'] not in purchased]
