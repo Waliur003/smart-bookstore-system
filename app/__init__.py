@@ -24,6 +24,10 @@ def create_app(test_config=None):
         g.db=repo.read()
         user_id=session.get('account_id')
         g.user=next((a for a in g.db['accounts'] if a['id']==user_id),None)
+        if g.user and g.user['balance_cents'] < 0:
+            session.pop('account_id', None)
+            g.user = None
+            flash('Your account has a negative balance. Contact store staff to reopen it.', 'error')
         if not session.get('csrf'):session['csrf']=secrets.token_hex(24)
         if request.method in ('POST','PUT','PATCH','DELETE'):
             token=request.form.get('_csrf') or request.headers.get('X-CSRF-Token')
@@ -89,6 +93,9 @@ def create_app(test_config=None):
                 matched=next((a for a in g.db['accounts'] if a['id']==matched_id),None)
             else:matched=None
             if matched:
+                if matched['balance_cents'] < 0:
+                    flash('Sign-in denied because your balance is negative. Contact store staff to reopen your account.', 'error')
+                    return redirect(url_for('login'))
                 session.clear();session['account_id']=matched['id'];session['csrf']=secrets.token_hex(24)
                 flash('Signed in as '+matched['name']+'.','success')
                 return redirect(url_for('index'))
@@ -132,7 +139,11 @@ def create_app(test_config=None):
         receipt=purchase(repo,g.user['id'],session.get('cart',{}))
         session['cart']={}
         flash('Purchase completed. Order '+receipt['id'],'success')
-        return redirect(url_for('index') if repo.read('accounts') and next((a for a in repo.read('accounts') if a['id']==g.user['id']),{}).get('status')=='suspended' else url_for('account'))
+        if receipt['fine_cents']:
+            session.pop('account_id', None)
+            flash('A $1.00 fine was charged and your account was suspended. Contact store staff to reopen it.', 'error')
+            return redirect(url_for('index'))
+        return redirect(url_for('account'))
 
     @app.route('/account')
     @required('RC','VC','SU')
@@ -176,11 +187,12 @@ def create_app(test_config=None):
         if request.method=='POST':
             action=request.form.get('action','')
             data=request.form.to_dict()
-            data['resolve_negative']=request.form.get('resolve_negative')=='yes'
             admin_action(repo,g.user['id'],action,data)
             flash('Administrative change saved and audited.','success')
             return redirect(url_for('admin'))
-        return render_template('admin.html',books=g.db['books'],accounts=g.db['accounts'],
+        held = [account for account in g.db['accounts']
+                if account['role'] != 'SU' and (account['status'] == 'suspended' or account['balance_cents'] < 0)]
+        return render_template('admin.html',books=g.db['books'],held=held,
                                taboo_words=g.db['taboo_words'],audit=list(reversed(g.db['audit']))[:20])
 
     @app.route('/voice')

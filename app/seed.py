@@ -1,6 +1,11 @@
 from collections import Counter
 from .services import weighted_rating
 
+BALANCE_POLICY = (
+    'An overspending order completes with a $1 fine. A negative balance blocks sign-in '
+    'until store staff record a deposit that leaves a positive balance and reopen the account.'
+)
+
 def seed(repo):
     def apply(db):
         if db['accounts'] or db['books']:
@@ -11,6 +16,10 @@ def seed(repo):
                 db['review_warning_counts_migrated'] = True
             for book in db['books']:
                 book['rating'], book['order_flag'] = weighted_rating(db, book['id'])
+            for policy in db['policies']:
+                if (policy['id'] == 'balance' and
+                        policy['text'] == 'An overspending order completes with a $1 fine, then a negative balance suspends purchasing.'):
+                    policy['text'] = BALANCE_POLICY
             return
         db['accounts'] = [
             {'id':'rc1','name':'Alex Customer','role':'RC','status':'active','balance_cents':25000,'offense_count':0},
@@ -34,6 +43,6 @@ def seed(repo):
         db['policies'] = [
             {'id':'shipping','title':'Ordering','text':'This is a local academic demo. Purchases are simulated and no shipment is sent.'},
             {'id':'vip','title':'VIP','text':'VIP status starts after more than three completed purchases or more than $200 total spend. Future purchases get 10% off.'},
-            {'id':'balance','title':'Balance','text':'An overspending order completes with a $1 fine, then a negative balance suspends purchasing.'},
+            {'id':'balance','title':'Balance','text':BALANCE_POLICY},
         ]
     repo.commit(apply)
