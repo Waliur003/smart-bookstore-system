@@ -378,6 +378,31 @@ UNUSABLE_SAMPLE = {
     'voice': 'We could not use that clip. Record at least two seconds of speech.',
 }
 
+ALREADY_REGISTERED = 'This face or voice is already registered.'
+ALREADY_ENROLLED = 'Your account already has a face or voice for signing in. It cannot be changed.'
+
+def _new_sample_vector(kind, sample_bytes, accounts):
+    """Check a new enrollment sample and return its embedding.
+
+    Refuses an unusable sample, and a face or voice that already matches one of `accounts`.
+    """
+    if kind not in BIOMETRIC_KINDS:
+        raise BusinessError('Choose face or voice.')
+    if not sample_bytes:
+        raise BusinessError('Provide a face photo or voice clip.')
+    vector = embed(kind, sample_bytes)
+    if vector is None:
+        raise BusinessError(UNUSABLE_SAMPLE[kind])
+    if best_match(kind, vector, accounts):
+        raise BusinessError(ALREADY_REGISTERED)
+    return vector
+
+def _save_sample(account_id, kind, sample_bytes, vector):
+    try:
+        save_enrollment(account_id, kind, sample_bytes, vector)
+    except ValueError:
+        raise BusinessError(UNUSABLE_SAMPLE[kind])
+
 def create_enrolled_account(repo, name, role, kind, sample_bytes, created_by=None):
     """Create an active account enrolled with one face or voice sample; return the account.
 
@@ -390,26 +415,15 @@ def create_enrolled_account(repo, name, role, kind, sample_bytes, created_by=Non
         raise BusinessError('Enter a name of 1 to 80 characters.')
     if role not in ('RC', 'SU'):
         raise BusinessError('New accounts must be customers or store staff.')
-    if kind not in BIOMETRIC_KINDS:
-        raise BusinessError('Choose face or voice.')
-    if not sample_bytes:
-        raise BusinessError('Provide a face photo or voice clip.')
-    vector = embed(kind, sample_bytes)
-    if vector is None:
-        raise BusinessError(UNUSABLE_SAMPLE[kind])
-    if best_match(kind, vector, repo.read('accounts')):
-        raise BusinessError('This face or voice is already registered.')
+    vector = _new_sample_vector(kind, sample_bytes, repo.read('accounts'))
     account_id = uid()
-    try:
-        save_enrollment(account_id, kind, sample_bytes, vector)
-    except ValueError:
-        raise BusinessError(UNUSABLE_SAMPLE[kind])
+    _save_sample(account_id, kind, sample_bytes, vector)
 
     def txn(db):
         if created_by is not None:
             require_account(db, created_by, ('SU',))
         if best_match(kind, vector, db['accounts']):
-            raise BusinessError('This face or voice is already registered.')
+            raise BusinessError(ALREADY_REGISTERED)
         account = {'id': account_id, 'name': name, 'role': role, 'status': 'active', 'balance_cents': 0,
                    'offense_count': 0, 'enrolled': {k: k == kind for k in BIOMETRIC_KINDS}}
         db['accounts'].append(account)
@@ -435,3 +449,37 @@ def create_staff(repo, staff_id, name, kind, sample_bytes):
     """
     require_account(repo.read(), staff_id, ('SU',))
     return create_enrolled_account(repo, name, 'SU', kind, sample_bytes, created_by=staff_id)
+
+def enroll_account(repo, account_id, kind, sample_bytes):
+    """Enroll one face or voice for a signed-in account that has none, such as a built-in demo account.
+
+    Accounts made through sign-up or by staff are enrolled already, and an enrollment is never
+    replaced. The account is checked before the sample is processed, and again inside the
+    commit. The sample is saved first and removed again if the commit fails.
+    """
+    account = require_account(repo.read(), account_id, ('RC', 'VC', 'SU'))
+    if any(account['enrolled'].values()):
+        raise BusinessError(ALREADY_ENROLLED)
+    others = lambda accounts: [a for a in accounts if a['id'] != account_id]
+    vector = _new_sample_vector(kind, sample_bytes, others(repo.read('accounts')))
+    try:
+        _save_sample(account_id, kind, sample_bytes, vector)
+    except FileExistsError:
+        raise BusinessError(ALREADY_ENROLLED)
+
+    def txn(db):
+        account = require_account(db, account_id, ('RC', 'VC', 'SU'))
+        if any(account['enrolled'].values()):
+            raise BusinessError(ALREADY_ENROLLED)
+        if best_match(kind, vector, others(db['accounts'])):
+            raise BusinessError(ALREADY_REGISTERED)
+        account['enrolled'][kind] = True
+        db['audit'].append({'id': uid(), 'staff_id': None, 'action': 'enroll',
+                            'target': account_id, 'created_at': now()})
+        return account
+
+    try:
+        return repo.commit(txn)
+    except BaseException:
+        delete_enrollment(account_id, kind)
+        raise

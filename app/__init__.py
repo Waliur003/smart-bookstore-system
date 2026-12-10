@@ -7,7 +7,7 @@ from .services import record_view
 from .repository import Repository
 from .seed import SEED_IDS, seed
 from .services import decade_of
-from .services import (BusinessError,add_funds,admin_action,catalog,create_staff,purchase,recommendations,register_visitor,submit_review,valid_stars)
+from .services import (BusinessError,add_funds,admin_action,catalog,create_staff,enroll_account,purchase,recommendations,register_visitor,submit_review,valid_stars)
 from .ai import answer
 from .biometrics import recognize,BiometricUnavailable
 from .image_search import save_cover,search_by_image
@@ -219,7 +219,26 @@ def create_app(test_config=None):
         books={b['id']:b for b in g.db['books']}
         history=sorted((v for v in g.db['views'] if v['account_id']==g.user['id'] and v['book_id'] in books),
                        key=lambda v:v['last_viewed_at'],reverse=True)
-        return render_template('account.html',orders=orders,viewed=[books[v['book_id']] for v in history][:4])
+        return render_template('account.html',orders=orders,viewed=[books[v['book_id']] for v in history][:4],
+                               demo=app.config['DEMO_MODE'])
+
+    @app.post('/account/enroll')
+    @required('RC','VC','SU')
+    def enroll():
+        kind = request.form.get('method', '')
+        sample = request.files.get('sample')
+        try:
+            enroll_account(repo, g.user['id'], kind, sample.read() if sample and sample.filename else b'')
+        except BusinessError as exc:
+            flash(str(exc), 'error')
+        except BiometricUnavailable as exc:
+            flash('Biometric model unavailable: ' + str(exc), 'error')
+        except OSError:
+            app.logger.exception('Could not save an enrollment sample')
+            flash('We could not save your sample. Try again.', 'error')
+        else:
+            flash('Your ' + kind + ' is saved. Use it to sign in from now on.', 'success')
+        return redirect(url_for('account'))
 
     @app.post('/book/<book_id>/review')
     def review(book_id):

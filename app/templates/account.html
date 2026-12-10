@@ -1,6 +1,16 @@
 {% extends 'base.html' %}{% import '_macros.html' as ui with context %}{% block title %}Your account{% endblock %}
 {% block content %}{% set spent = orders|sum(attribute='total_cents') %}{% set n = orders|length %}
 <div class="wrap page"><h1>{{ current_user.name }}</h1><p class="lede">{{ {'RC':'Customer','VC':'VIP customer','SU':'Store staff'}[current_user.role] }}{% if current_user.status!='active' %}, suspended{% endif %}</p>
+{% set method = 'face' if current_user.enrolled.face else 'voice' if current_user.enrolled.voice else none %}
+{% if method %}<p class="muted">You sign in with your {{ method }}.</p>
+{% else %}<section class="block signin" id="enroll"><div class="signin__grid"><section><h2>Set up face or voice sign-in</h2>
+<form class="stack" method="post" action="{{ url_for('enroll') }}" enctype="multipart/form-data"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  {{ ui.capture(demo, 'face', 'enroll') }}
+  <button class="btn btn--buy btn--big">Save for sign-in</button></form></section>
+<section><h2>Why this matters</h2>
+<p>This account has no face or voice saved yet, so it can only sign in through demo login on this computer.</p>
+<p>Save one now and sign in with it from then on. You can save one method, and it cannot be changed later, so pick the one you can use every time.</p>
+<p>We keep this sample to recognize you when you sign in. Samples you give when signing in are compared and then discarded.</p></section></div></section>{% endif %}
 {% if current_user.role!='SU' %}
 <section class="wallet"><div class="wallet__bal"><p>Balance</p><p class="wallet__n">{{ current_user.balance_cents|money }}</p>{% if current_user.offense_count %}<p>{{ current_user.offense_count }} moderation warning{{ '' if current_user.offense_count==1 else 's' }} on your reviews</p>{% endif %}</div>
 <div class="wallet__vip">{% if current_user.role=='VC' %}<h2>You are a VIP</h2><p>10% comes off every order at checkout.</p>{% else %}<h2>Your way to VIP</h2><p>Reach either one and 10% comes off every later order.</p>
